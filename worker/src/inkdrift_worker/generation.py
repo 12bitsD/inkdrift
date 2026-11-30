@@ -1,4 +1,6 @@
 import asyncio
+import json
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -19,6 +21,48 @@ from nextloop import (
 )
 
 from .svg import SvgError, sanitize_svg
+
+GENERIC_PROVIDER_ERROR = "The model provider could not complete the request"
+MAX_ERROR_MESSAGE_CHARS = 400
+HTTP_ERROR_PATTERN = re.compile(r"^(?:OpenAI|Anthropic) HTTP (\d{3}):\s*(.*)$", re.DOTALL)
+STREAM_ERROR_PATTERN = re.compile(r"^(?:OpenAI|Anthropic) stream error:\s*(.*)$", re.DOTALL)
+SECRET_PATTERN = re.compile(r"(?i)(bearer\s+|(?:sk|key|token)-[a-z0-9_-]{6})[a-z0-9._-]+")
+
+
+def error_detail(text: str) -> str:
+    cleaned = text.strip()
+    try:
+        payload = json.loads(cleaned)
+    except ValueError:
+        return cleaned
+    if isinstance(payload, dict):
+        for key in ("error", "message", "detail"):
+            value = payload.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+            if isinstance(value, dict) and isinstance(value.get("message"), str):
+                return value["message"].strip()
+    return cleaned
+
+
+def provider_error_message(error: ProviderError | None) -> str:
+    if error is None:
+        return GENERIC_PROVIDER_ERROR
+    raw = str(error).strip()
+    if not raw:
+        return GENERIC_PROVIDER_ERROR
+    http_match = HTTP_ERROR_PATTERN.match(raw)
+    stream_match = STREAM_ERROR_PATTERN.match(raw)
+    if http_match:
+        status, body = http_match.groups()
+        detail = error_detail(body)
+        raw = f"Provider HTTP {status}: {detail}" if detail else f"Provider HTTP {status}"
+    elif stream_match:
+        raw = f"Provider stream error: {error_detail(stream_match.group(1))}"
+    cleaned = SECRET_PATTERN.sub("[redacted]", " ".join(raw.split()))
+    if len(cleaned) > MAX_ERROR_MESSAGE_CHARS:
+        cleaned = cleaned[: MAX_ERROR_MESSAGE_CHARS - 1].rstrip() + "…"
+    return cleaned or GENERIC_PROVIDER_ERROR
 
 
 class ObservedProvider:
@@ -95,7 +139,7 @@ async def generate_svg(request: Mapping[str, Any], provider: ModelProvider) -> d
             "code": "timeout" if timed_out else "provider-error",
             "message": "The model request timed out"
             if timed_out
-            else "The model provider could not complete the request",
+            else provider_error_message(observed.error),
             "finishReason": finish_reason(response.finish_reason if response is not None else None),
             "usage": usage(response),
         }

@@ -104,11 +104,12 @@ export function App() {
       setActiveProfileId(state.activeProfileId)
       setPrompt(state.prompt)
       setRuns(state.runs)
-      const latest = state.runs.find(run => run.status === 'succeeded')
-        ?? state.runs[0]
-      if (latest) {
-        setCurrent(await window.inkdrift.getRun(latest.id))
-      }
+      const candidateRuns = state.activeProfileId
+        ? state.runs.filter(run => run.profileId === state.activeProfileId)
+        : state.runs
+      const latest = candidateRuns.find(run => run.status === 'succeeded')
+        ?? candidateRuns[0]
+      setCurrent(latest ? await window.inkdrift.getRun(latest.id) : null)
     }).catch((cause: unknown) => {
       if (mounted) {
         setError(cause instanceof Error ? cause.message : 'Could not load local data')
@@ -286,12 +287,8 @@ export function App() {
       ...previous,
       [generation.profileId]: generation,
     }))
-    if (current === null || current.profileId === activeProfile!.id) {
-      showGeneration(generation.id)
-      setCurrent(null)
-    } else {
-      showGeneration(null)
-    }
+    showGeneration(generation.id)
+    setCurrent(null)
     setPrompt(cleanPrompt)
     setError('')
     setNotice('')
@@ -334,7 +331,6 @@ export function App() {
   }, [
     activeGenerations,
     activeProfile,
-    current,
     deleting,
     prompt,
     showGeneration,
