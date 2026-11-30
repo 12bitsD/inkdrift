@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type {
   ModelProfile,
+  OpenAiApiRoute,
   ProfileInput,
   ProviderType,
 } from '../../shared/types'
@@ -31,6 +32,7 @@ function blankProfile(): ProfileInput {
     ...PROVIDER_DEFAULTS.openai,
     id: crypto.randomUUID(),
     providerType: 'openai',
+    apiRoute: 'auto',
     timeoutMs: 120_000,
     maxOutputTokens: 8_192,
     apiKey: '',
@@ -107,7 +109,13 @@ function ProfileFields({ draft, profiles, modelIdRef, onUpdate, onProvider }: {
   const baseUrlLabel = anthropic
     ? 'Anthropic Base URL'
     : 'OpenAI-compatible Base URL'
-  const endpoint = anthropic ? '/v1/messages' : '/chat/completions'
+  const endpoint = anthropic
+    ? '/v1/messages'
+    : draft.apiRoute === 'responses'
+      ? '/responses'
+      : draft.apiRoute === 'chat_completions'
+        ? '/chat/completions'
+        : '/chat/completions, falling back to /responses if the model requires it'
   const temperatureMax = anthropic ? 1 : 2
   const temperatureRange = anthropic ? '0–1' : '0–2'
   return (
@@ -136,6 +144,28 @@ function ProfileFields({ draft, profiles, modelIdRef, onUpdate, onProvider }: {
           <option value="anthropic">Anthropic</option>
         </select>
       </div>
+      {!anthropic && (
+        <div className="field">
+          <label htmlFor="api-route">API route</label>
+          <select
+            id="api-route"
+            name="apiRoute"
+            value={draft.apiRoute ?? 'auto'}
+            onChange={event => onUpdate(
+              'apiRoute',
+              event.target.value as OpenAiApiRoute,
+            )}
+          >
+            <option value="auto">Auto (Chat Completions → Responses)</option>
+            <option value="chat_completions">Chat Completions (/chat/completions)</option>
+            <option value="responses">Responses (/responses)</option>
+          </select>
+          <p className="field-hint">
+            Auto retries with /responses when a GPT model does not support
+            /chat/completions.
+          </p>
+        </div>
+      )}
       <div className="field">
         <label htmlFor="base-url">{baseUrlLabel}</label>
         <input

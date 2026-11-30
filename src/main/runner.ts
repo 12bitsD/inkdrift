@@ -67,6 +67,7 @@ function workerPayload(profile: ModelProfile, runId: string, prompt: string) {
     prompt,
     provider: {
       type: profile.providerType,
+      route: profile.apiRoute ?? 'auto',
       modelId: profile.modelId,
       baseUrl: profile.baseUrl,
     },

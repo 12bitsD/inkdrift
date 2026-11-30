@@ -2,11 +2,13 @@ export const DEFAULT_PROMPT = 'Generate an SVG of Charmander riding a bicycle. R
 export const SYSTEM_PROMPT = 'You are an SVG generator. Return only one self-contained SVG document. Do not include Markdown, explanations, or any other text.'
 
 export type ProviderType = 'openai' | 'anthropic'
+export type OpenAiApiRoute = 'auto' | 'chat_completions' | 'responses'
 
 export type ModelProfile = {
   id: string
   name: string
   providerType: ProviderType
+  apiRoute?: OpenAiApiRoute
   baseUrl: string
   modelId: string
   timeoutMs: number

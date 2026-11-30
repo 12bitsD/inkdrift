@@ -8,9 +8,17 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlparse
 
-from nextloop import AnthropicProvider, ModelProvider, OpenAIProvider
+from nextloop import AnthropicProvider, ModelProvider, OpenAIProvider, ProviderError
 
-from .generation import generate_svg
+from .generation import GENERIC_PROVIDER_ERROR, generate_svg, provider_error_message
+from .responses import (
+    OPENAI_ROUTES,
+    ROUTE_AUTO,
+    ROUTE_CHAT_COMPLETIONS,
+    ROUTE_RESPONSES,
+    AutoOpenAIProvider,
+    OpenAIResponsesProvider,
+)
 
 MAX_REQUEST_BYTES = 1024 * 1024
 
@@ -90,6 +98,10 @@ def read_request() -> Mapping[str, Any]:
     if provider_type not in {"openai", "anthropic"}:
         raise ValueError("invalid provider type")
     provider["type"] = provider_type
+    route = provider.get("route", ROUTE_AUTO)
+    if route not in OPENAI_ROUTES:
+        raise ValueError("invalid provider route")
+    provider["route"] = route
     string(provider["modelId"], nonempty=True)
     provider["baseUrl"] = base_url(provider["baseUrl"])
     if "temperature" in value:
@@ -118,17 +130,41 @@ def provider(request: Mapping[str, Any]) -> ModelProvider:
     ):
         if request_key in request:
             default_parameters[parameter_key] = request[request_key]
-    provider_class: type[OpenAIProvider] | type[AnthropicProvider]
     if config.get("type", "openai") == "anthropic":
-        provider_class = AnthropicProvider
-    else:
-        provider_class = OpenAIProvider
-    return provider_class(
+        return AnthropicProvider(
+            model_id=str(config["modelId"]),
+            base_url=str(config["baseUrl"]),
+            api_key=api_key,
+            default_parameters=default_parameters,
+            timeout_seconds=integer(request["timeoutMs"], 1_000, 900_000) / 1000,
+        )
+    route = config.get("route", ROUTE_AUTO)
+    if route == ROUTE_RESPONSES:
+        return OpenAIResponsesProvider(
+            model_id=str(config["modelId"]),
+            base_url=str(config["baseUrl"]),
+            api_key=api_key,
+            default_parameters=default_parameters,
+            timeout_seconds=integer(request["timeoutMs"], 1_000, 900_000) / 1000,
+        )
+    chat = OpenAIProvider(
         model_id=str(config["modelId"]),
         base_url=str(config["baseUrl"]),
         api_key=api_key,
         default_parameters=default_parameters,
         timeout_seconds=integer(request["timeoutMs"], 1_000, 900_000) / 1000,
+    )
+    if route == ROUTE_CHAT_COMPLETIONS:
+        return chat
+    return AutoOpenAIProvider(
+        chat=chat,
+        responses=OpenAIResponsesProvider(
+            model_id=str(config["modelId"]),
+            base_url=str(config["baseUrl"]),
+            api_key=api_key,
+            default_parameters=default_parameters,
+            timeout_seconds=integer(request["timeoutMs"], 1_000, 900_000) / 1000,
+        ),
     )
 
 
@@ -138,11 +174,13 @@ def main() -> int:
         result = asyncio.run(generate_svg(request, provider(request)))
     except (KeyError, TypeError, ValueError, json.JSONDecodeError):
         result = {"kind": "failed", "code": "invalid-input", "message": "Invalid worker input"}
-    except Exception:
+    except Exception as error:
         result = {
             "kind": "failed",
             "code": "provider-error",
-            "message": "The model provider could not complete the request",
+            "message": provider_error_message(error)
+            if isinstance(error, ProviderError)
+            else GENERIC_PROVIDER_ERROR,
         }
     sys.stdout.write(json.dumps(result, ensure_ascii=False, separators=(",", ":")) + "\n")
     return 0 if result.get("kind") == "succeeded" else 1

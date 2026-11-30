@@ -73,6 +73,8 @@ Open **Settings → Model profiles** and add:
 
 Use **Fork profile** to duplicate an existing profile with a new ID, including its endpoint, sampling values, timeout, token budget, and encrypted API key. The key is never returned to the UI. Forking focuses the Model ID field so a variant can be saved with only a model change.
 
+OpenAI-compatible profiles default to the **Auto** API route: Inkdrift calls `/chat/completions` first and retries once with `/responses` when the provider reports that the model does not support `chat_completions` (as with newer GPT models). You can also pin a profile to **Chat Completions** or **Responses** explicitly. Responses requests map the output token budget to `max_output_tokens` and omit Top K.
+
 OpenAI temperature ranges from 0–2; Anthropic temperature ranges from 0–1. Top K is native to Anthropic; for OpenAI-compatible services it is passed through only when set, and the service may not support it.
 
 HTTPS is required for remote providers. Loopback HTTP is available for local development. Prompts and responses go to the provider you configure; **local app** describes storage, not local inference.
@@ -117,7 +119,7 @@ Electron main
   ├─ safeStorage + local files
   └─ one Python worker per generation
        └─ nextloop==1.1.0rc1 · AgentLoop + OpenAIProvider / AnthropicProvider
-            ├─ OpenAI-compatible /chat/completions
+            ├─ OpenAI-compatible /chat/completions (auto-fallback to /responses)
             └─ Anthropic /v1/messages
 ```
 

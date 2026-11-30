@@ -29,6 +29,7 @@ export const profileInputSchema = z.object({
   id: z.uuid(),
   name: z.string().trim().min(1, 'Profile name is required').max(80),
   providerType: z.enum(['openai', 'anthropic']).default('openai'),
+  apiRoute: z.enum(['auto', 'chat_completions', 'responses']).default('auto'),
   baseUrl: baseUrlSchema,
   modelId: z.string().trim().min(1, 'Model ID is required').max(160),
   timeoutMs: z.number().int().min(1_000).max(900_000),
