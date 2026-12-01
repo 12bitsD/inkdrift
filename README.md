@@ -59,7 +59,13 @@ Open [**Actions → latest successful build**](https://github.com/12bitsD/inkdri
 | macOS Intel | `inkdrift-macos-universal` | x64 ZIP |
 | Windows x64 | `inkdrift-windows-x64` | NSIS installer |
 
-Builds are currently unsigned and not notarized. Only download artifacts from this repository's own Actions runs.
+Builds are ad-hoc signed (so macOS validates the bundle structure) but are not signed with an Apple Developer ID or notarized. Only download packages from this repository's own Releases or Actions runs.
+
+On macOS 15 and later, Gatekeeper blocks unnotarized downloads on first launch. Try opening `Inkdrift.app` once, then choose **System Settings → Privacy & Security → Open Anyway**. Alternatively, after moving `Inkdrift.app` to `/Applications`, remove the download quarantine flag:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Inkdrift.app
+```
 
 ### Configure a model
 

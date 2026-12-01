@@ -70,6 +70,9 @@ jobs:
       - name: Verify macOS x64 worker
         if: runner.os == 'macOS' && github.event_name != 'pull_request'
         run: |
+          APP=$(find release-x64 -maxdepth 2 -name 'Inkdrift.app' -print -quit)
+          test -n "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
           python - <<'PY'
           import re, subprocess
           path = subprocess.check_output(['find', 'release-x64', '-type', 'f', '-name', 'inkdrift-worker', '-print', '-quit'], text=True).strip()
@@ -102,6 +105,9 @@ jobs:
       - name: Verify macOS arm64 worker
         if: runner.os == 'macOS' && github.event_name != 'pull_request'
         run: |
+          APP=$(find release-arm64 -maxdepth 2 -name 'Inkdrift.app' -print -quit)
+          test -n "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
           python - <<'PY'
           import re, subprocess
           path = subprocess.check_output(['find', 'release-arm64', '-type', 'f', '-name', 'inkdrift-worker', '-print', '-quit'], text=True).strip()

@@ -1,6 +1,7 @@
 appId: com.inkdrift.app
 productName: Inkdrift
 compression: maximum
+afterPack: ./scripts/adhoc-sign-mac.mjs
 directories:
   output: release
 files:
