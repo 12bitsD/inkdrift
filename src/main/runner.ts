@@ -76,6 +76,10 @@ function workerPayload(profile: ModelProfile, runId: string, prompt: string) {
     temperature: profile.temperature,
     topP: profile.topP,
     topK: profile.topK,
+    reasoningEffort: profile.reasoningEffort,
+    anthropicThinking: profile.anthropicThinking,
+    thinkingBudgetTokens: profile.thinkingBudgetTokens,
+    extraBody: profile.extraBody,
   }
 }
 

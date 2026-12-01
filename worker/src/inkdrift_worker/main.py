@@ -21,6 +21,25 @@ from .responses import (
 )
 
 MAX_REQUEST_BYTES = 1024 * 1024
+MAX_EXTRA_BODY_CHARS = 32_768
+REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh"})
+ANTHROPIC_THINKING_MODES = frozenset({"default", "enabled", "disabled"})
+SAMPLING_PARAMETER_KEYS = ("temperature", "top_p", "top_k")
+UNSAFE_OBJECT_KEYS = frozenset({"__proto__", "constructor", "prototype"})
+RESERVED_EXTRA_BODY_KEYS = frozenset(
+    {
+        "model",
+        "messages",
+        "input",
+        "instructions",
+        "system",
+        "stream",
+        "tools",
+        "max_tokens",
+        "max_output_tokens",
+    }
+    | UNSAFE_OBJECT_KEYS
+)
 
 
 def string(value: Any, *, nonempty: bool = False) -> str:
@@ -48,6 +67,44 @@ def positive_integer(value: Any) -> int:
     if type(value) is not int or value < 1:
         raise ValueError("invalid positive integer")
     return value
+
+
+def enum_value(value: Any, allowed: frozenset[str]) -> str:
+    result = string(value, nonempty=True)
+    if result not in allowed:
+        raise ValueError("invalid enum value")
+    return result
+
+
+def _check_json_value(value: Any) -> None:
+    if value is None or type(value) in {str, bool, int}:
+        return
+    if type(value) is float:
+        if not math.isfinite(value):
+            raise ValueError("invalid extra parameter number")
+        return
+    if isinstance(value, list):
+        for item in value:
+            _check_json_value(item)
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str) or not key.strip() or key in UNSAFE_OBJECT_KEYS:
+                raise ValueError("invalid extra parameter key")
+            _check_json_value(item)
+        return
+    raise ValueError("invalid extra parameter value")
+
+
+def extra_body(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ValueError("invalid extra body")
+    _check_json_value(value)
+    if any(not key.strip() or key in RESERVED_EXTRA_BODY_KEYS for key in value):
+        raise ValueError("reserved or blank extra parameter key")
+    if len(json.dumps(value, ensure_ascii=False)) > MAX_EXTRA_BODY_CHARS:
+        raise ValueError("extra body too large")
+    return dict(value)
 
 
 def is_loopback(hostname: str | None) -> bool:
@@ -112,7 +169,71 @@ def read_request() -> Mapping[str, Any]:
         value["topP"] = number(value["topP"], 0, 1)
     if "topK" in value:
         value["topK"] = positive_integer(value["topK"])
+    if "reasoningEffort" in value:
+        value["reasoningEffort"] = enum_value(value["reasoningEffort"], REASONING_EFFORTS)
+    if "anthropicThinking" in value:
+        value["anthropicThinking"] = enum_value(
+            value["anthropicThinking"], ANTHROPIC_THINKING_MODES
+        )
+    if "thinkingBudgetTokens" in value:
+        value["thinkingBudgetTokens"] = integer(value["thinkingBudgetTokens"], 1024, 1_000_000)
+    if "extraBody" in value:
+        value["extraBody"] = extra_body(value["extraBody"])
     return value
+
+
+def _sampling_parameters(request: Mapping[str, Any]) -> dict[str, Any]:
+    parameters: dict[str, Any] = {"max_tokens": integer(request["maxOutputTokens"], 256, 1_000_000)}
+    for request_key, parameter_key in (
+        ("temperature", "temperature"),
+        ("topP", "top_p"),
+        ("topK", "top_k"),
+    ):
+        if request_key in request:
+            parameters[parameter_key] = request[request_key]
+    return parameters
+
+
+def _merge_extra_body(parameters: dict[str, Any], extra: Mapping[str, Any]) -> dict[str, Any]:
+    merged = dict(parameters)
+    for key, value in extra.items():
+        existing = merged.get(key)
+        if key == "reasoning" and isinstance(existing, dict) and isinstance(value, Mapping):
+            merged[key] = {**existing, **dict(value)}
+        else:
+            merged[key] = value
+    return merged
+
+
+def _anthropic_parameters(request: Mapping[str, Any]) -> dict[str, Any]:
+    parameters = _sampling_parameters(request)
+    mode = request.get("anthropicThinking", "default")
+    if mode == "enabled":
+        if "thinkingBudgetTokens" not in request:
+            raise ValueError("missing thinking budget")
+        budget = integer(request["thinkingBudgetTokens"], 1024, 1_000_000)
+        if budget >= parameters["max_tokens"]:
+            raise ValueError("thinking budget must be less than max output tokens")
+        for key in SAMPLING_PARAMETER_KEYS:
+            parameters.pop(key, None)
+        parameters["thinking"] = {"type": "enabled", "budget_tokens": budget}
+    elif mode == "disabled":
+        parameters["thinking"] = {"type": "disabled"}
+    return _merge_extra_body(parameters, request.get("extraBody") or {})
+
+
+def _openai_parameters(request: Mapping[str, Any], *, route: str) -> dict[str, Any]:
+    parameters = _sampling_parameters(request)
+    effort = request.get("reasoningEffort")
+    if effort is not None:
+        if route == ROUTE_RESPONSES:
+            parameters["reasoning"] = {"effort": effort}
+        else:
+            parameters["reasoning_effort"] = effort
+        if effort != "none":
+            for key in SAMPLING_PARAMETER_KEYS:
+                parameters.pop(key, None)
+    return _merge_extra_body(parameters, request.get("extraBody") or {})
 
 
 def provider(request: Mapping[str, Any]) -> ModelProvider:
@@ -120,23 +241,14 @@ def provider(request: Mapping[str, Any]) -> ModelProvider:
     if not api_key:
         raise ValueError("missing provider credential")
     config = request["provider"]
-    default_parameters: dict[str, Any] = {
-        "max_tokens": integer(request["maxOutputTokens"], 256, 1_000_000)
-    }
-    for request_key, parameter_key in (
-        ("temperature", "temperature"),
-        ("topP", "top_p"),
-        ("topK", "top_k"),
-    ):
-        if request_key in request:
-            default_parameters[parameter_key] = request[request_key]
+    timeout_seconds = integer(request["timeoutMs"], 1_000, 900_000) / 1000
     if config.get("type", "openai") == "anthropic":
         return AnthropicProvider(
             model_id=str(config["modelId"]),
             base_url=str(config["baseUrl"]),
             api_key=api_key,
-            default_parameters=default_parameters,
-            timeout_seconds=integer(request["timeoutMs"], 1_000, 900_000) / 1000,
+            default_parameters=_anthropic_parameters(request),
+            timeout_seconds=timeout_seconds,
         )
     route = config.get("route", ROUTE_AUTO)
     if route == ROUTE_RESPONSES:
@@ -144,15 +256,15 @@ def provider(request: Mapping[str, Any]) -> ModelProvider:
             model_id=str(config["modelId"]),
             base_url=str(config["baseUrl"]),
             api_key=api_key,
-            default_parameters=default_parameters,
-            timeout_seconds=integer(request["timeoutMs"], 1_000, 900_000) / 1000,
+            default_parameters=_openai_parameters(request, route=ROUTE_RESPONSES),
+            timeout_seconds=timeout_seconds,
         )
     chat = OpenAIProvider(
         model_id=str(config["modelId"]),
         base_url=str(config["baseUrl"]),
         api_key=api_key,
-        default_parameters=default_parameters,
-        timeout_seconds=integer(request["timeoutMs"], 1_000, 900_000) / 1000,
+        default_parameters=_openai_parameters(request, route=ROUTE_CHAT_COMPLETIONS),
+        timeout_seconds=timeout_seconds,
     )
     if route == ROUTE_CHAT_COMPLETIONS:
         return chat
@@ -162,8 +274,8 @@ def provider(request: Mapping[str, Any]) -> ModelProvider:
             model_id=str(config["modelId"]),
             base_url=str(config["baseUrl"]),
             api_key=api_key,
-            default_parameters=default_parameters,
-            timeout_seconds=integer(request["timeoutMs"], 1_000, 900_000) / 1000,
+            default_parameters=_openai_parameters(request, route=ROUTE_RESPONSES),
+            timeout_seconds=timeout_seconds,
         ),
     )
 

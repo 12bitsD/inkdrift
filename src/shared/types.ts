@@ -3,6 +3,8 @@ export const SYSTEM_PROMPT = 'You are an SVG generator. Return only one self-con
 
 export type ProviderType = 'openai' | 'anthropic'
 export type OpenAiApiRoute = 'auto' | 'chat_completions' | 'responses'
+export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh'
+export type AnthropicThinkingMode = 'default' | 'enabled' | 'disabled'
 
 export type ModelProfile = {
   id: string
@@ -16,6 +18,10 @@ export type ModelProfile = {
   temperature?: number
   topP?: number
   topK?: number
+  reasoningEffort?: ReasoningEffort
+  anthropicThinking?: AnthropicThinkingMode
+  thinkingBudgetTokens?: number
+  extraBody?: Record<string, unknown>
   hasApiKey: boolean
 }
 

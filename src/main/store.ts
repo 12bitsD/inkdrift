@@ -5,6 +5,7 @@ import { safeStorage } from 'electron'
 import { z } from 'zod'
 import { DEFAULT_PROMPT, toRunMetadata } from '../shared/types'
 import type { AppState, ModelProfile, ProfileInput, RunMetadata, RunRecord, TokenUsage } from '../shared/types'
+import { extraBodySchema } from '../shared/validation'
 
 const usageSchema = z.object({ inputTokens: z.number().int().nonnegative().nullable(), outputTokens: z.number().int().nonnegative().nullable() })
 const storedProfileSchema = z.object({
@@ -19,6 +20,10 @@ const storedProfileSchema = z.object({
   temperature: z.number().min(0).max(2).optional(),
   topP: z.number().min(0).max(1).optional(),
   topK: z.number().int().min(1).optional(),
+  reasoningEffort: z.enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh']).optional(),
+  anthropicThinking: z.enum(['default', 'enabled', 'disabled']).optional(),
+  thinkingBudgetTokens: z.number().int().min(1024).max(1_000_000).optional(),
+  extraBody: extraBodySchema.optional(),
   encryptedKey: z.string(),
 })
 const settingsSchema = z.object({
@@ -110,6 +115,10 @@ export class Store {
       temperature: profile.temperature,
       topP: profile.topP,
       topK: profile.topK,
+      reasoningEffort: profile.reasoningEffort,
+      anthropicThinking: profile.anthropicThinking,
+      thinkingBudgetTokens: profile.thinkingBudgetTokens,
+      extraBody: profile.extraBody,
       hasApiKey: profile.encryptedKey.length > 0,
     }
   }
@@ -152,6 +161,10 @@ export class Store {
         temperature: input.temperature,
         topP: input.topP,
         topK: input.topK,
+        reasoningEffort: input.reasoningEffort,
+        anthropicThinking: input.anthropicThinking,
+        thinkingBudgetTokens: input.thinkingBudgetTokens,
+        extraBody: input.extraBody,
         encryptedKey,
       }
       const profiles = existing

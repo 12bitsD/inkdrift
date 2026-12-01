@@ -70,12 +70,22 @@ Open **Settings → Model profiles** and add:
 3. The exact model ID and provider API key.
 4. Timeout and maximum output tokens (up to 1,000,000; the provider's own limits still apply).
 5. Optional **Temperature**, **Top P**, and **Top K** sampling values. Leave a field blank to use the provider default instead of sending it.
+6. Optional **Reasoning / Thinking** controls:
+   - **OpenAI-compatible:** **Reasoning effort** sends `reasoning_effort` on `/chat/completions` and `reasoning: { "effort": ... }` on `/responses` (including Auto fallback). Older `o1` / `o3-mini` models only accept `low`, `medium`, or `high`; `none` and `minimal` require newer models.
+   - **Anthropic:** **Extended thinking** sends `thinking: { "type": "enabled", "budget_tokens": N }` or `{ "type": "disabled" }`. When enabled, the thinking budget must be at least 1,024 and strictly less than **Max output tokens** (thinking tokens count toward that limit).
+   - **Extra request parameters (JSON):** an optional JSON object merged into the request body for provider-specific dialects, overriding same-named fields. Examples:
+     - Qwen (DashScope compatible mode): `{"enable_thinking": false}` or `{"enable_thinking": true, "thinking_budget": 4096}`
+     - DeepSeek / Kimi / GLM (compatible mode): `{"thinking": {"type": "disabled"}}`
+     - OpenRouter: `{"reasoning": {"effort": "low", "exclude": true}}`
+     - Claude adaptive thinking: `{"thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}}`
 
-Use **Fork profile** to duplicate an existing profile with a new ID, including its endpoint, sampling values, timeout, token budget, and encrypted API key. The key is never returned to the UI. Forking focuses the Model ID field so a variant can be saved with only a model change.
+Use **Fork profile** to duplicate an existing profile with a new ID, including its endpoint, sampling and reasoning values, timeout, token budget, and encrypted API key. The key is never returned to the UI. Forking focuses the Model ID field so a variant can be saved with only a model change.
 
 OpenAI-compatible profiles default to the **Auto** API route: Inkdrift calls `/chat/completions` first and retries once with `/responses` when the provider reports that the model does not support `chat_completions` (as with newer GPT models). You can also pin a profile to **Chat Completions** or **Responses** explicitly. Responses requests map the output token budget to `max_output_tokens` and omit Top K.
 
 OpenAI temperature ranges from 0–2; Anthropic temperature ranges from 0–1. Top K is native to Anthropic; for OpenAI-compatible services it is passed through only when set, and the service may not support it.
+
+While thinking is active (Anthropic **Enabled**, or OpenAI effort other than `none`), reasoning models reject sampling overrides, so Inkdrift omits **Temperature**, **Top P**, and **Top K** from the request and disables those fields in Settings. Reserved routing and token-limit keys (`model`, `messages`, `input`, `system`, `stream`, `tools`, `max_tokens`, `max_output_tokens`, `instructions`) cannot be set through Extra request parameters.
 
 HTTPS is required for remote providers. Loopback HTTP is available for local development. Prompts and responses go to the provider you configure; **local app** describes storage, not local inference.
 

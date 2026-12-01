@@ -61,7 +61,7 @@
 @layer base {
   body { background: var(--paper); color: var(--ink); font-family: var(--font-ui); font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
   button, input, select, textarea { color: inherit; }
-  button:disabled, select:disabled, textarea:disabled { cursor: not-allowed; opacity: .45; }
+  button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: not-allowed; opacity: .45; }
   :where(button, a, input, select, textarea, pre):focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
   ::selection { background: var(--ink); color: var(--surface); }
   h1, h2, h3, p { margin: 0; }
@@ -209,6 +209,7 @@
   .field-row.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .field label { font-size: 11px; font-weight: 600; }
   .field input { inline-size: 100%; min-block-size: 40px; padding: 8px 10px; font-size: 12px; }
+  .field textarea { inline-size: 100%; min-block-size: 68px; resize: vertical; padding: 8px 10px; font-family: var(--font-mono); font-size: 11px; line-height: 1.55; }
   .profile-form select { inline-size: 100%; max-inline-size: none; }
   .sampling-section { display: grid; gap: 12px; padding-block-start: 4px; }
   .sampling-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

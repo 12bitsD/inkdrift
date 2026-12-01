@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import type {
+  AnthropicThinkingMode,
   ModelProfile,
   OpenAiApiRoute,
   ProfileInput,
   ProviderType,
+  ReasoningEffort,
 } from '../../shared/types'
 import { Icon } from './Icon'
 
@@ -25,6 +27,25 @@ const PROVIDER_DEFAULTS: Record<
 
 function optionalNumber(value: string): number | undefined {
   return value === '' ? undefined : Number(value)
+}
+
+function formatExtraBody(extraBody?: Record<string, unknown>): string {
+  return extraBody && Object.keys(extraBody).length > 0
+    ? JSON.stringify(extraBody, null, 2)
+    : ''
+}
+
+function parseExtraBody(text: string): Record<string, unknown> | undefined {
+  const trimmed = text.trim()
+  if (!trimmed) {
+    return undefined
+  }
+  const parsed: unknown = JSON.parse(trimmed)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Extra request parameters must be a JSON object')
+  }
+  const record = parsed as Record<string, unknown>
+  return Object.keys(record).length > 0 ? record : undefined
 }
 
 function blankProfile(): ProfileInput {
@@ -98,12 +119,22 @@ function ProfileSidebar({ profiles, draft, onSelect }: {
   )
 }
 
-function ProfileFields({ draft, profiles, modelIdRef, onUpdate, onProvider }: {
+function ProfileFields({
+  draft,
+  profiles,
+  modelIdRef,
+  extraBodyText,
+  onUpdate,
+  onProvider,
+  onExtraBody,
+}: {
   draft: ProfileInput
   profiles: ModelProfile[]
   modelIdRef: React.RefObject<HTMLInputElement | null>
+  extraBodyText: string
   onUpdate: UpdateProfile
   onProvider: (providerType: ProviderType) => void
+  onExtraBody: (text: string) => void
 }) {
   const anthropic = draft.providerType === 'anthropic'
   const baseUrlLabel = anthropic
@@ -118,6 +149,9 @@ function ProfileFields({ draft, profiles, modelIdRef, onUpdate, onProvider }: {
         : '/chat/completions, falling back to /responses if the model requires it'
   const temperatureMax = anthropic ? 1 : 2
   const temperatureRange = anthropic ? '0–1' : '0–2'
+  const reasoningActive = anthropic
+    ? draft.anthropicThinking === 'enabled'
+    : draft.reasoningEffort !== undefined && draft.reasoningEffort !== 'none'
   return (
     <>
       <div className="field">
@@ -266,6 +300,7 @@ function ProfileFields({ draft, profiles, modelIdRef, onUpdate, onProvider }: {
               step="any"
               value={draft.temperature ?? ''}
               placeholder="Provider default"
+              disabled={reasoningActive}
               onChange={event => onUpdate(
                 'temperature',
                 optionalNumber(event.target.value),
@@ -284,6 +319,7 @@ function ProfileFields({ draft, profiles, modelIdRef, onUpdate, onProvider }: {
               step="any"
               value={draft.topP ?? ''}
               placeholder="Provider default"
+              disabled={reasoningActive}
               onChange={event => onUpdate(
                 'topP',
                 optionalNumber(event.target.value),
@@ -301,6 +337,7 @@ function ProfileFields({ draft, profiles, modelIdRef, onUpdate, onProvider }: {
               step={1}
               value={draft.topK ?? ''}
               placeholder="Provider default"
+              disabled={reasoningActive}
               onChange={event => onUpdate(
                 'topK',
                 optionalNumber(event.target.value),
@@ -310,9 +347,107 @@ function ProfileFields({ draft, profiles, modelIdRef, onUpdate, onProvider }: {
           </div>
         </div>
         <p className="field-hint">
-          Top K is native to Anthropic. For OpenAI-compatible services it is
-          passed through only when set, and the service may reject it.
+          {reasoningActive
+            ? 'Omitted while thinking is active because reasoning models reject sampling overrides.'
+            : 'Top K is native to Anthropic. For OpenAI-compatible services it is passed through only when set, and the service may reject it.'}
         </p>
+      </div>
+      <div className="sampling-section">
+        <div className="sampling-heading">
+          <p className="eyebrow">REASONING / THINKING</p>
+          <span>Optional · default sends nothing extra</span>
+        </div>
+        {anthropic ? (
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="anthropic-thinking">Extended thinking</label>
+              <select
+                id="anthropic-thinking"
+                name="anthropicThinking"
+                value={draft.anthropicThinking ?? 'default'}
+                onChange={event => onUpdate(
+                  'anthropicThinking',
+                  event.target.value as AnthropicThinkingMode,
+                )}
+              >
+                <option value="default">Provider default</option>
+                <option value="enabled">Enabled (token budget)</option>
+                <option value="disabled">Disabled</option>
+              </select>
+              <p className="field-hint">Maps to thinking.type in /v1/messages.</p>
+            </div>
+            {draft.anthropicThinking === 'enabled' && (
+              <div className="field">
+                <label htmlFor="thinking-budget">Thinking budget (tokens)</label>
+                <input
+                  id="thinking-budget"
+                  name="thinkingBudgetTokens"
+                  type="number"
+                  min={1024}
+                  max={999999}
+                  step={1}
+                  value={draft.thinkingBudgetTokens ?? ''}
+                  placeholder="e.g. 4096"
+                  required
+                  onChange={event => onUpdate(
+                    'thinkingBudgetTokens',
+                    optionalNumber(event.target.value),
+                  )}
+                />
+                <p className="field-hint">
+                  At least 1024 and less than max output tokens.
+                </p>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="field">
+            <label htmlFor="reasoning-effort">Reasoning effort</label>
+            <select
+              id="reasoning-effort"
+              name="reasoningEffort"
+              value={draft.reasoningEffort ?? ''}
+              onChange={event => onUpdate(
+                'reasoningEffort',
+                (event.target.value || undefined) as ReasoningEffort | undefined,
+              )}
+            >
+              <option value="">Provider default</option>
+              <option value="none">None (supported on newer GPT models)</option>
+              <option value="minimal">Minimal</option>
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+              <option value="xhigh">Extra high</option>
+            </select>
+            <p className="field-hint">
+              Chat Completions sends reasoning_effort; Responses sends
+              reasoning.effort. Older o-series models only accept low, medium,
+              or high.
+            </p>
+          </div>
+        )}
+        <div className="field">
+          <label htmlFor="extra-body">Extra request parameters (JSON)</label>
+          <textarea
+            id="extra-body"
+            name="extraBody"
+            rows={3}
+            value={extraBodyText}
+            placeholder='{"enable_thinking": false}'
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            onChange={event => onExtraBody(event.target.value)}
+          />
+          <p className="field-hint">
+            Merged into the request body for provider-specific dialects, such as
+            Qwen {'{"enable_thinking": false}'}, DeepSeek / Kimi / GLM{' '}
+            {'{"thinking": {"type": "disabled"}}'}, or OpenRouter{' '}
+            {'{"reasoning": {"exclude": true}}'}. Overrides same-named fields;
+            reserved routing and token-limit keys are rejected.
+          </p>
+        </div>
       </div>
     </>
   )
@@ -371,6 +506,7 @@ export function SettingsDialog({ open, profiles, onClose, onSave, onDelete }: {
   const ref = useRef<HTMLDialogElement>(null)
   const modelIdRef = useRef<HTMLInputElement>(null)
   const [draft, setDraft] = useState<ProfileInput>(blankProfile)
+  const [extraBodyText, setExtraBodyText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -394,6 +530,7 @@ export function SettingsDialog({ open, profiles, onClose, onSave, onDelete }: {
     setNotice('')
     setConfirmDelete(false)
     setDraft(profile ? { ...profile, apiKey: '' } : blankProfile())
+    setExtraBodyText(formatExtraBody(profile?.extraBody))
   }
 
   const forkProfile = (profile: ProfileInput) => {
@@ -407,6 +544,7 @@ export function SettingsDialog({ open, profiles, onClose, onSave, onDelete }: {
       apiKey: '',
       forkFromId: profile.id,
     })
+    setExtraBodyText(formatExtraBody(profile.extraBody))
     window.setTimeout(() => {
       modelIdRef.current?.focus()
       modelIdRef.current?.select()
@@ -416,6 +554,17 @@ export function SettingsDialog({ open, profiles, onClose, onSave, onDelete }: {
   const update: UpdateProfile = (key, value) => {
     setDraft(current => ({ ...current, [key]: value }))
     setNotice('')
+  }
+
+  const updateExtraBody = (text: string) => {
+    setExtraBodyText(text)
+    setNotice('')
+    try {
+      const extraBody = parseExtraBody(text)
+      setDraft(current => ({ ...current, extraBody }))
+    } catch {
+      return
+    }
   }
 
   const selectProvider = (providerType: ProviderType) => {
@@ -442,7 +591,8 @@ export function SettingsDialog({ open, profiles, onClose, onSave, onDelete }: {
     setBusy(true)
     setError('')
     try {
-      await onSave(draft)
+      const extraBody = parseExtraBody(extraBodyText)
+      await onSave({ ...draft, extraBody })
       setNotice('Profile saved. The key stays encrypted on this device.')
       setDraft(current => ({
         ...current,
@@ -511,8 +661,10 @@ export function SettingsDialog({ open, profiles, onClose, onSave, onDelete }: {
             draft={draft}
             profiles={profiles}
             modelIdRef={modelIdRef}
+            extraBodyText={extraBodyText}
             onUpdate={update}
             onProvider={selectProvider}
+            onExtraBody={updateExtraBody}
           />
           {error && <p className="form-message error" role="alert">{error}</p>}
           {notice && <p className="form-message" role="status">{notice}</p>}
