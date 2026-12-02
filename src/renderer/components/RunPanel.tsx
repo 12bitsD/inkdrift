@@ -167,7 +167,7 @@ function PanelFooter({ busyRun, record, action }: {
     )
   }
   if (!record) {
-    return <span className="technical-placeholder">SVG ONLY · NO SCORE</span>
+    return <span className="technical-placeholder">NO SCORE YET</span>
   }
   return (
     <>

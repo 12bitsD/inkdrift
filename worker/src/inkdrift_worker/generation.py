@@ -20,6 +20,7 @@ from nextloop import (
     TurnStatus,
 )
 
+from .judge import parse_judge_scores
 from .svg import SvgError, sanitize_svg
 
 GENERIC_PROVIDER_ERROR = "The model provider could not complete the request"
@@ -103,7 +104,11 @@ def usage(response: ModelResponse | None) -> dict[str, int | None]:
     }
 
 
-async def generate_svg(request: Mapping[str, Any], provider: ModelProvider) -> dict[str, Any]:
+async def run_single_turn(
+    request: Mapping[str, Any], provider: ModelProvider
+) -> tuple[dict[str, Any] | None, ModelResponse | None, str]:
+    """Run one model call. Returns (failure, response, raw_text); failure is
+    set only when the call itself did not produce a usable message."""
     observed = provider if isinstance(provider, ObservedProvider) else ObservedProvider(provider)
     delivery = MemoryDeliveryOwner()
     outcome = await AgentLoop().run(
@@ -134,17 +139,76 @@ async def generate_svg(request: Mapping[str, Any], provider: ModelProvider) -> d
             observed.error.__cause__, (TimeoutError, httpx.TimeoutException)
         )
         timed_out = outcome.error == "turn_deadline_exceeded" or provider_timed_out
-        return {
+        failure = {
             "kind": "failed",
             "code": "timeout" if timed_out else "provider-error",
             "message": "The model request timed out"
             if timed_out
             else provider_error_message(observed.error),
-            "finishReason": finish_reason(response.finish_reason if response is not None else None),
+            "finishReason": response_finish_reason(response),
             "usage": usage(response),
         }
+        return failure, response, ""
+    return None, response, delivery.messages[0].content
 
-    raw_text = delivery.messages[0].content
+
+def response_finish_reason(response: ModelResponse | None) -> str | None:
+    reason = response.finish_reason if response is not None else None
+    return finish_reason(reason)
+
+
+async def judge_svg(
+    request: Mapping[str, Any],
+    provider: ModelProvider,
+) -> dict[str, Any]:
+    failure, response, raw_text = await run_single_turn(request, provider)
+    if failure is not None:
+        return failure
+    if response is not None and response.finish_reason == FinishReason.LENGTH:
+        return {
+            "kind": "failed",
+            "code": "invalid-json",
+            "message": "The judge response was truncated",
+            "rawText": raw_text,
+            "finishReason": "length",
+            "usage": usage(response),
+        }
+    try:
+        verdict = parse_judge_scores(raw_text)
+    except (ValueError, json.JSONDecodeError):
+        return {
+            "kind": "failed",
+            "code": "invalid-json",
+            "message": "The judge returned an unreadable score",
+            "rawText": raw_text,
+            "finishReason": response_finish_reason(response),
+            "usage": usage(response),
+        }
+    return {
+        "kind": "judged",
+        "rawText": raw_text,
+        "dimensions": {
+            key: verdict[key]
+            for key in (
+                "composition",
+                "expressiveness",
+                "technicalQuality",
+                "promptAdherence",
+            )
+        },
+        "critique": verdict["critique"],
+        "finishReason": response_finish_reason(response),
+        "usage": usage(response),
+    }
+
+
+async def generate_svg(
+    request: Mapping[str, Any],
+    provider: ModelProvider,
+) -> dict[str, Any]:
+    failure, response, raw_text = await run_single_turn(request, provider)
+    if failure is not None:
+        return failure
     if response is not None and response.finish_reason == FinishReason.LENGTH:
         return {
             "kind": "failed",
@@ -162,13 +226,13 @@ async def generate_svg(request: Mapping[str, Any], provider: ModelProvider) -> d
             "code": "invalid-svg",
             "message": str(error),
             "rawText": raw_text,
-            "finishReason": finish_reason(response.finish_reason if response is not None else None),
+            "finishReason": response_finish_reason(response),
             "usage": usage(response),
         }
     return {
         "kind": "succeeded",
         "rawText": raw_text,
         "svg": svg,
-        "finishReason": finish_reason(response.finish_reason if response is not None else None),
+        "finishReason": response_finish_reason(response),
         "usage": usage(response),
     }

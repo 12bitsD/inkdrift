@@ -1,5 +1,11 @@
 export const DEFAULT_PROMPT = 'Generate an SVG of Charmander riding a bicycle. Return only the SVG code, without Markdown fences or explanation.'
-export const SYSTEM_PROMPT = 'You are an SVG generator. Return only one self-contained SVG document. Do not include Markdown, explanations, or any other text.'
+
+export const DEFAULT_EPISODE_PROMPT = [
+  'Create a polished, self-contained animated SVG scene of a Charmander riding a bicycle across a sunset desert road.',
+  'Composition: strong focal point on the rider, clear foreground/midground/background layers, balanced use of the viewBox.',
+  'Craft: smooth gradients, expressive pose, deliberate palette, crisp shapes. Use SMIL animation (animate/animateTransform) for the wheel spin, pedaling, and drifting clouds.',
+  'Return only the SVG code, without Markdown fences or explanation.',
+].join(' ')
 
 export type ProviderType = 'openai' | 'anthropic'
 export type OpenAiApiRoute = 'auto' | 'chat_completions' | 'responses'
@@ -23,6 +29,8 @@ export type ModelProfile = {
   thinkingBudgetTokens?: number
   extraBody?: Record<string, unknown>
   hasApiKey: boolean
+  /** Electron safeStorage blob: not migratable, re-enter the key once. */
+  legacyKey?: boolean
 }
 
 export type ProfileInput = Omit<ModelProfile, 'hasApiKey'> & {
@@ -36,7 +44,7 @@ export type TokenUsage = {
 }
 
 export type RunStatus = 'succeeded' | 'failed' | 'cancelled'
-export type RunErrorCode = 'invalid-input' | 'invalid-svg' | 'timeout' | 'provider-error' | 'worker-error' | 'storage-error' | 'cancelled'
+export type RunErrorCode = 'invalid-input' | 'invalid-svg' | 'timeout' | 'provider-error' | 'worker-error' | 'cancelled'
 
 export type RunMetadata = {
   id: string
@@ -53,6 +61,64 @@ export type RunMetadata = {
   finishReason: string | null
   usage: TokenUsage
   hasSvg: boolean
+  episodeId?: string | null
+  roundIndex?: number | null
+}
+
+export type EpisodeStatus =
+  | 'running'
+  | 'succeeded'
+  | 'failed'
+  | 'cancelled'
+  | 'interrupted'
+
+export type Episode = {
+  id: string
+  profileId: string
+  profileName: string
+  modelId: string
+  prompt: string
+  promptHash: string
+  maxRounds: number
+  animate: boolean
+  status: EpisodeStatus
+  roundRunIds: string[]
+  errorMessage?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export type JudgeDimensions = {
+  composition: number
+  expressiveness: number
+  technicalQuality: number
+  promptAdherence: number
+}
+
+export type JudgeScore = {
+  id: string
+  runId: string
+  judgeProfileId: string
+  judgeProfileName: string
+  judgeModelId: string
+  selfJudge: boolean
+  status: 'succeeded' | 'failed'
+  dimensions: JudgeDimensions | null
+  overall: number | null
+  critique: string | null
+  rawResponse: string
+  errorMessage?: string
+  judgePromptVersion: string
+  createdAt: string
+}
+
+export type EpisodeProgressEvent = {
+  episodeId: string
+  roundIndex: number
+  maxRounds: number
+  status: EpisodeStatus
+  runId: string | null
+  runStatus: RunStatus | null
 }
 
 export type RunRecord = RunMetadata & {
@@ -63,8 +129,10 @@ export type RunRecord = RunMetadata & {
 export type AppState = {
   profiles: ModelProfile[]
   activeProfileId: string | null
+  judgeProfileId: string | null
   prompt: string
   runs: RunMetadata[]
+  episodes: Episode[]
 }
 
 export function toRunMetadata(record: RunRecord): RunMetadata {
@@ -72,9 +140,4 @@ export function toRunMetadata(record: RunRecord): RunMetadata {
   delete value.rawResponse
   delete value.svg
   return value as RunMetadata
-}
-
-export type PublicError = {
-  code: string
-  message: string
 }

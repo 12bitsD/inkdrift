@@ -2,7 +2,7 @@
   <img src="assets/brand/social-preview.png" alt="Inkdrift — Same prompt. A different frame. A visual canary for language models." width="1000">
   <h1>Inkdrift</h1>
   <p><strong>A visual canary for language models.</strong></p>
-  <p>One prompt. Two points in time. No score — just the frames.</p>
+  <p>One prompt. Single frames or self-refining episodes. Judged only when you ask.</p>
   <p>
     <a href="https://github.com/12bitsD/inkdrift/actions/workflows/build.yml">Download a build</a> ·
     <a href="#quick-start">Quick start</a> ·
@@ -12,7 +12,7 @@
   <p>
     <a href="https://github.com/12bitsD/inkdrift/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/12bitsD/inkdrift/build.yml?branch=main&style=flat-square&label=build&color=151515" alt="Build status"></a>
     <img src="https://img.shields.io/badge/macOS_%2B_Windows-local_app-151515?style=flat-square" alt="macOS and Windows local app">
-    <img src="https://img.shields.io/badge/no_score-just_frames-151515?style=flat-square" alt="No score, just frames">
+    <img src="https://img.shields.io/badge/episodes_%2B_llm_judge-151515?style=flat-square" alt="Episodes and LLM judge">
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-151515?style=flat-square" alt="MIT license"></a>
   </p>
 </div>
@@ -21,7 +21,7 @@
 
 Inkdrift is a small desktop workbench for spotting visual drift in a model's SVG output. Keep a good result as the **Baseline**, run the same brief again, and inspect the **Current** frame side by side — with a local history of every attempt.
 
-It is a canary, not a verdict. Inkdrift does not assign an IQ score, rank models, or declare a model degraded from a single drawing.
+It is a canary, not a verdict. Inkdrift never scores anything automatically: an optional LLM judge scores a frame only when you explicitly ask, and every score records exactly which profile and model produced it.
 
 <img src="assets/brand/workspace.png" alt="Inkdrift workspace showing Baseline and Current SVG frames beside local run history" width="1000">
 
@@ -31,8 +31,8 @@ It is a canary, not a verdict. Inkdrift does not assign an IQ score, rank models
   <tr>
     <td width="33%" valign="top">
       <img src="assets/brand/icon-frames.svg" width="40" alt=""><br>
-      <strong>Compare, don't score.</strong>
-      <p>Explicit Baselines, synchronized zoom, SVG export, and raw responses. You inspect the evidence; Inkdrift does not invent a grade.</p>
+      <strong>Iterate, then compare.</strong>
+      <p>Run a single frame or a long episode (up to 50 rounds) where each round critiques and rebuilds the previous SVG. Compare any two frames side by side with synchronized playback.</p>
     </td>
     <td width="33%" valign="top">
       <img src="assets/brand/icon-history.svg" width="40" alt=""><br>
@@ -55,8 +55,8 @@ Open [**Actions → latest successful build**](https://github.com/12bitsD/inkdri
 
 | Platform | Artifact | Package |
 | --- | --- | --- |
-| macOS Apple Silicon | `inkdrift-macos-universal` | arm64 ZIP |
-| macOS Intel | `inkdrift-macos-universal` | x64 ZIP |
+| macOS Apple Silicon | `inkdrift-macos-arm64` | arm64 ZIP |
+| macOS Intel | `inkdrift-macos-x64` | x64 ZIP |
 | Windows x64 | `inkdrift-windows-x64` | NSIS installer |
 
 Builds are ad-hoc signed (so macOS validates the bundle structure) but are not signed with an Apple Developer ID or notarized. Only download packages from this repository's own Releases or Actions runs.
@@ -126,42 +126,72 @@ Every **History** record has its own delete action with confirmation. Opening a 
 
 Baselines are scoped by **model profile + prompt hash**. Generating never replaces a Baseline, and an old frame cannot be assigned to a different prompt by accident.
 
+### Episodes
+
+**Run episode** starts a long self-refining loop (1–50 rounds, default 50). Every round is a real, independent model call: its prompt contains the previous round's SVG plus a structured critique-and-refine instruction, and its raw response, sanitized SVG, and metadata are persisted immediately — even if you cancel or the app restarts. A failed round stops the episode; cancelling keeps every completed round. Episodes interrupted by an app restart are marked **Interrupted** on the next launch.
+
+### LLM judge
+
+Pick any configured profile as the judge, then **Score this frame**. The judge call is a separate task with its own strict JSON contract — composition, expressiveness, technicalQuality, promptAdherence (0–10 each) plus a written critique; the overall score is the mean. A response that doesn't parse is recorded as **failed**, never as a default score. Every score freezes the judge's identity (profile name, model ID, prompt version, timestamp) and is flagged **self-judged** when the judge profile is the frame's own profile. Episodes never call the judge on their own — 50 rounds stay 50 paid calls.
+
+### Animated SVG
+
+Sanitized SVG may use SMIL animation (`animate`, `animateTransform`, `animateMotion`, `set`); scripts, event handlers, external resources, `foreignObject`, CSS keyframes, and animations that retarget `href`/`style`/event attributes are stripped. Animated frames play in the Compare Lab with play/pause/replay — pause freezes the current frame, replay restarts from zero, and **Sync playback** drives both frames with the same command.
+
+### Compare Lab
+
+Pick any two frames — a single generation versus an episode round with the same prompt, or rounds from different profiles — and inspect them side by side with round number, model, status, and the latest score with its judge identity. Scores always stay attached to the frame they were given to.
+
 ## How it works
 
 ```text
 React renderer · sandboxed, no Node integration
-  │ typed IPC · no API key
-Electron main
-  ├─ safeStorage + local files
-  └─ one Python worker per generation
+  │ typed commands + events · no API key
+Tauri 2 (Rust) · system WebView
+  ├─ OS keychain + local files
+  └─ one Python worker per generation (bundled PyInstaller sidecar)
        └─ nextloop==1.1.0rc1 · AgentLoop + OpenAIProvider / AnthropicProvider
             ├─ OpenAI-compatible /chat/completions (auto-fallback to /responses)
             └─ Anthropic /v1/messages
 ```
 
-Each generation is one Nextloop turn with one model call, no tools, no automatic retries, and no persistent agent session. SVG output is bounded and sanitized to remove scripts, event handlers, external resources, navigation, XML doctypes/entities, and other active content.
+Each generation — single or episode round — is one Nextloop turn with one model call, no tools, no automatic retries, and no persistent agent session. Judging uses the same one-turn path with a separate task flag and a strict JSON schema. SVG output is bounded and sanitized to remove scripts, event handlers, external resources, navigation, XML doctypes/entities, and other active content; only the SMIL animation subset is allowed through.
 
 History thumbnails read only the SVG payload, not the full raw response. The initial view renders 50 records and loads older records in batches, keeping startup work bounded as the archive grows.
 
 ### Local data
 
-Electron stores data in the platform-specific `userData` directory:
+Inkdrift keeps using the former Electron `userData` directory, so existing
+installs load their history and settings unchanged:
 
 - macOS: `~/Library/Application Support/inkdrift/`
 - Windows: `%APPDATA%/inkdrift/`
+- Linux: `~/.config/inkdrift/`
 
-`settings.json` contains encrypted credentials, never plaintext API keys. `history/` contains metadata, raw responses, and sanitized SVGs. `baselines.json` stores explicit Baseline selections. JSON writes use temporary files and atomic renames; failed run writes clean up their partial files.
+API keys live in the OS keychain (macOS Keychain, Windows DPAPI, Secret
+Service). When the keychain is unavailable, saving or reading a key fails —
+there is no plaintext fallback. Profiles created by the Electron version
+carry an `encryptedKey` blob that cannot be migrated; those profiles are
+marked and simply need their key re-entered once. The legacy blob is left
+untouched in `settings.json`.
+
+`history/` contains metadata, raw responses, and sanitized SVGs.
+`baselines.json` stores explicit Baseline selections. `episodes.json` tracks
+long-running episodes and their round run IDs; `judges.json` stores every
+judge score with its frozen judge identity. JSON writes use temporary files
+and atomic renames; failed run writes clean up their partial files. Older
+history files without episode or judge fields load unchanged.
 
 ## Development
 
-Requirements: **Node.js 22+**, **pnpm 12.5.1**, **Python 3.11**.
+Requirements: **Node.js 22+**, **pnpm 12.5.1**, **Python 3.11**, **stable Rust toolchain** (rustup default).
 
 ```bash
 pnpm install
 python3.11 -m venv .venv
 .venv/bin/python -m pip install -e 'worker[dev,build]'
 # Windows: .venv/Scripts/python -m pip install -e 'worker[dev,build]'
-pnpm dev
+pnpm dev   # vite renderer + cargo tauri dev
 ```
 
 <details>
@@ -172,27 +202,42 @@ pnpm dev
   ```bash
   pnpm lint
   pnpm typecheck
-  pnpm build
-  pnpm peers check
+  pnpm test
+  pnpm build:renderer
   .venv/bin/python -m mypy worker/src
   .venv/bin/python -m ruff check worker
   .venv/bin/python -m ruff format --check worker
+  .venv/bin/python -m pytest worker/tests
+  cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+  cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+  cargo test --manifest-path src-tauri/Cargo.toml
   ```
 
-  Build the desktop package for the current OS:
+  Style gate (bits v0.7.1, same as CI):
 
   ```bash
-  pnpm dist
+  cargo install --git https://github.com/12bitsD/bits-style --tag v0.7.1 --locked bits-style
+  bits style check --diff --commit HEAD --format compact
   ```
 
-  PyInstaller does not provide a general cross-platform worker build, so macOS and Windows packages are built on their own runners. CI uploads only the final ZIP / installer, not duplicate unpacked application directories.
+  Violations fail the gate; warnings are advisory and are not mechanically zeroed.
+
+  Build the desktop package for the current OS (macOS `.app`, Windows NSIS, Linux `.deb`/`.AppImage`; the PyInstaller worker is bundled as a resource):
+
+  ```bash
+  pnpm build:worker   # once per platform
+  pnpm build          # renderer + cargo tauri build
+  ```
+
+  PyInstaller does not provide a general cross-platform worker build, so macOS and Windows packages are built on their own runners. CI produces the macOS ZIP and Windows NSIS installer and fails the build when an artifact exceeds 30,000,000 bytes. CI uploads only the final ZIP / installer, not duplicate unpacked application directories.
 
 </details>
 
 ## Boundaries
 
-- No quality score, LLM judge, model ranking, scheduled monitoring, or trend analysis.
-- No multi-step agent, tool use, persistent Nextloop event store, web server, or account system.
+- No automatic scoring: the LLM judge runs only on explicit request, and episodes never trigger judge calls by themselves.
+- No model ranking or trend analysis: scores are per-frame evidence with a named judge, not a leaderboard.
+- No multi-step agent, tool use, persistent Nextloop event store, web server, or account system — episode rounds are independent one-turn calls.
 - No claim that one SVG represents general model intelligence.
 - Mock-provider checks validate the application and Nextloop execution path, never external model quality.
 

@@ -73,6 +73,32 @@ function apiKeyPlaceholder(
   return 'Paste a provider API key'
 }
 
+function endpointLabel(draft: ProfileInput): string {
+  if (draft.providerType === 'anthropic') {
+    return '/v1/messages'
+  }
+  if (draft.apiRoute === 'responses') {
+    return '/responses'
+  }
+  if (draft.apiRoute === 'chat_completions') {
+    return '/chat/completions'
+  }
+  return '/chat/completions, falling back to /responses if the model requires it'
+}
+
+function apiKeyHint(
+  draft: ProfileInput,
+  profiles: ModelProfile[],
+): string {
+  const legacy = profiles.some(
+    profile => profile.id === draft.id && profile.legacyKey,
+  )
+  if (legacy) {
+    return 'From the Electron version: its stored key cannot be migrated. Paste the key once to save it to the OS keychain.'
+  }
+  return 'Encrypted with macOS Keychain or Windows DPAPI. Never returned to the UI.'
+}
+
 type UpdateProfile = <K extends keyof ProfileInput>(
   key: K,
   value: ProfileInput[K],
@@ -140,13 +166,7 @@ function ProfileFields({
   const baseUrlLabel = anthropic
     ? 'Anthropic Base URL'
     : 'OpenAI-compatible Base URL'
-  const endpoint = anthropic
-    ? '/v1/messages'
-    : draft.apiRoute === 'responses'
-      ? '/responses'
-      : draft.apiRoute === 'chat_completions'
-        ? '/chat/completions'
-        : '/chat/completions, falling back to /responses if the model requires it'
+  const endpoint = endpointLabel(draft)
   const temperatureMax = anthropic ? 1 : 2
   const temperatureRange = anthropic ? '0–1' : '0–2'
   const reasoningActive = anthropic
@@ -244,8 +264,7 @@ function ProfileFields({
           autoComplete="new-password"
         />
         <p className="field-hint">
-          Encrypted with macOS Keychain or Windows DPAPI. Never returned to
-          the UI.
+          {apiKeyHint(draft, profiles)}
         </p>
       </div>
       <div className="field-row">

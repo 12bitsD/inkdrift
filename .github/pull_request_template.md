@@ -12,8 +12,10 @@
 
 - [ ] `pnpm lint`
 - [ ] `pnpm typecheck`
-- [ ] `pnpm build`
+- [ ] `pnpm test`
+- [ ] `pnpm build:renderer`
 - [ ] Python worker checks pass when worker code changes
+- [ ] Full desktop package (`pnpm build:worker` + `pnpm build`) verified locally when packaging or bundling changes
 - [ ] The original user scenario was exercised
 - [ ] No credentials, private prompts, or personal History files are included
 

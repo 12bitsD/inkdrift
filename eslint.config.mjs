@@ -4,13 +4,25 @@ import reactRefresh from 'eslint-plugin-react-refresh'
 import tseslint from 'typescript-eslint'
 
 export default tseslint.config(
-  { ignores: ['dist-*', 'release', '.venv', 'worker/dist', 'worker/build', 'node_modules'] },
+  {
+    ignores: [
+      'dist-*',
+      'release',
+      '.venv',
+      'worker/dist',
+      'worker/build',
+      'node_modules',
+      'src-tauri/target',
+      'src-tauri/gen',
+      'vitest.config.ts',
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   {
     languageOptions: {
       parserOptions: {
-        project: ['./tsconfig.json', './tsconfig.node.json'],
+        project: ['./tsconfig.json'],
         tsconfigRootDir: import.meta.dirname,
       },
     },

@@ -12,43 +12,23 @@ import { EmptyArt } from './components/EmptyArt'
 import { SettingsDialog } from './components/SettingsDialog'
 import { Sidebar } from './components/Sidebar'
 import { Workspace } from './components/Workspace'
+import {
+  activeGenerationOf,
+  useGeneration,
+  viewedGeneration,
+} from './hooks/useGeneration'
+import { useJudging } from './hooks/useJudging'
+import {
+  useCompareLab,
+} from './hooks/useCompareLab'
+import { useEpisodeRunner } from './hooks/useEpisodeRunner'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
-import type { ActiveGeneration } from './types'
 
-type GenerationStartOptions = {
-  profile?: ModelProfile
-  activeGenerations: Record<string, ActiveGeneration>
-  guard: Set<string>
-  prompt: string
-  deleting: boolean
-}
-
-function canStartGeneration({
-  profile,
-  activeGenerations,
-  guard,
-  prompt,
-  deleting,
-}: GenerationStartOptions): boolean {
-  if (!profile || !prompt.trim() || deleting) {
-    return false
-  }
-  return !activeGenerations[profile.id] && !guard.has(profile.id)
-}
-
-function viewedGeneration(
-  pending: ActiveGeneration | undefined,
-  current: RunRecord | null,
-  activeGenerations: Record<string, ActiveGeneration>,
-  activeGeneration?: ActiveGeneration,
-): ActiveGeneration | undefined {
-  if (pending) {
-    return pending
-  }
-  if (current && activeGenerations[current.profileId]) {
-    return activeGenerations[current.profileId]
-  }
-  return activeGeneration
+function resolveBaseline(
+  result: { key: string; record: RunRecord | null },
+  key: string,
+): RunRecord | null {
+  return result.key === key ? result.record : null
 }
 
 export function App() {
@@ -61,12 +41,6 @@ export function App() {
     key: string
     record: RunRecord | null
   }>({ key: '', record: null })
-  const [activeGenerations, setActiveGenerations] = useState<
-    Record<string, ActiveGeneration>
-  >({})
-  const [pendingGenerationId, setPendingGenerationId] = useState<
-    string | null
-  >(null)
   const [historyFilter, setHistoryFilter] = useState('all')
   const [historyLimit, setHistoryLimit] = useState(50)
   const [loading, setLoading] = useState(true)
@@ -81,18 +55,78 @@ export function App() {
   const [zoom, setZoom] = useState(100)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const baselineRequest = useRef(0)
-  const pendingGenerationRef = useRef<string | null>(null)
-  const generationGuard = useRef(new Set<string>())
   const selectionRequest = useRef(0)
+  const invalidateSelection = useCallback(() => {
+    selectionRequest.current += 1
+  }, [])
+  const isDeleting = useCallback(() => deleting, [deleting])
   const historyTrigger = useRef<HTMLButtonElement>(null)
   const historyClose = useRef<HTMLButtonElement>(null)
   const historyWasOpen = useRef(false)
 
-  const showGeneration = useCallback((generationId: string | null) => {
-    pendingGenerationRef.current = generationId
-    setPendingGenerationId(generationId)
+  const activeProfile = profiles.find(profile => profile.id === activeProfileId)
+
+  const {
+    episodes,
+    setEpisodes,
+    rounds,
+    setRounds,
+    episodeAnimate,
+    setEpisodeAnimate,
+    episodeBusy,
+    episodeProgress,
+    runEpisode,
+    cancelEpisode,
+  } = useEpisodeRunner({ refreshRuns: setRuns, setError, setNotice })
+
+  const {
+    judgeProfileId,
+    setJudgeProfileId,
+    scores,
+    judging,
+    scoreCurrent,
+    chooseJudgeProfile,
+  } = useJudging(current, setError)
+
+  const {
+    compareIds,
+    compareRecords,
+    compareScores,
+    syncPlayback,
+    setSyncPlayback,
+    leftCommand,
+    rightCommand,
+    selectCompareRun,
+    issuePlayback,
+  } = useCompareLab()
+
+  const prependRun = useCallback((record: RunRecord) => {
+    setRuns(previous => [
+      toRunMetadata(record),
+      ...previous.filter(run => run.id !== record.id),
+    ])
   }, [])
+
+  const {
+    activeGenerations,
+    pendingGenerationId,
+    showGeneration,
+    generate,
+  } = useGeneration({
+    prompt,
+    activeProfile,
+    isDeleting,
+    episodeBusy,
+    invalidateSelection,
+    setCurrent,
+    setPrompt,
+    setError,
+    setNotice,
+    setPendingDelete,
+    setHistoryFilter,
+    setHistoryLimit,
+    prependRun,
+  })
 
   useEffect(() => {
     let mounted = true
@@ -102,8 +136,10 @@ export function App() {
       }
       setProfiles(state.profiles)
       setActiveProfileId(state.activeProfileId)
+      setJudgeProfileId(state.judgeProfileId)
       setPrompt(state.prompt)
       setRuns(state.runs)
+      setEpisodes(state.episodes)
       const candidateRuns = state.activeProfileId
         ? state.runs.filter(run => run.profileId === state.activeProfileId)
         : state.runs
@@ -120,7 +156,7 @@ export function App() {
       }
     })
     return () => { mounted = false }
-  }, [])
+  }, [setEpisodes, setJudgeProfileId])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -144,9 +180,8 @@ export function App() {
   const comparisonProfileId = current?.profileId ?? activeProfileId
   const comparisonPrompt = (current?.prompt ?? prompt).trim()
   const comparisonKey = `${comparisonProfileId ?? ''}\n${comparisonPrompt}`
-  const baseline = baselineResult.key === comparisonKey
-    ? baselineResult.record
-    : null
+  const baseline = resolveBaseline(baselineResult, comparisonKey)
+  const baselineRequest = useRef(0)
 
   useEffect(() => {
     const request = ++baselineRequest.current
@@ -207,10 +242,10 @@ export function App() {
     () => filteredRuns.slice(0, historyLimit),
     [filteredRuns, historyLimit],
   )
-  const activeProfile = profiles.find(profile => profile.id === activeProfileId)
-  const activeGeneration = activeProfileId
-    ? activeGenerations[activeProfileId]
-    : undefined
+  const activeGeneration = activeGenerationOf(
+    activeGenerations,
+    activeProfileId,
+  )
   const pendingGeneration = Object.values(activeGenerations)
     .find(run => run.id === pendingGenerationId)
   const cancelableGeneration = viewedGeneration(
@@ -260,81 +295,6 @@ export function App() {
       }
     }
   }, [closeHistory, deleting, showGeneration])
-
-  const generate = useCallback(async () => {
-    if (!canStartGeneration({
-      profile: activeProfile,
-      activeGenerations,
-      guard: generationGuard.current,
-      prompt,
-      deleting,
-    })) {
-      return
-    }
-    selectionRequest.current += 1
-    const cleanPrompt = prompt.trim()
-    generationGuard.current.add(activeProfile!.id)
-    const generation: ActiveGeneration = {
-      id: crypto.randomUUID(),
-      profileId: activeProfile!.id,
-      profileName: activeProfile!.name,
-      modelId: activeProfile!.modelId,
-      prompt: cleanPrompt,
-      startedAt: Date.now(),
-      timeoutMs: activeProfile!.timeoutMs,
-    }
-    setActiveGenerations(previous => ({
-      ...previous,
-      [generation.profileId]: generation,
-    }))
-    showGeneration(generation.id)
-    setCurrent(null)
-    setPrompt(cleanPrompt)
-    setError('')
-    setNotice('')
-    setPendingDelete(null)
-    setHistoryFilter('all')
-    setHistoryLimit(50)
-    try {
-      const record = await window.inkdrift.generate(
-        generation.profileId,
-        generation.prompt,
-      )
-      setRuns(previous => [
-        toRunMetadata(record),
-        ...previous.filter(run => run.id !== record.id),
-      ])
-      if (pendingGenerationRef.current === generation.id) {
-        setCurrent(record)
-        showGeneration(null)
-      }
-      if (record.status === 'succeeded') {
-        setNotice(
-          `${generation.profileName}: new frame added to history. Your baseline is unchanged.`,
-        )
-      }
-    } catch (cause) {
-      if (pendingGenerationRef.current === generation.id) {
-        showGeneration(null)
-      }
-      setError(
-        `${generation.profileName}: ${cause instanceof Error ? cause.message : 'Generation failed'}`,
-      )
-    } finally {
-      generationGuard.current.delete(generation.profileId)
-      setActiveGenerations(previous => Object.fromEntries(
-        Object.entries(previous).filter(
-          ([profileId]) => profileId !== generation.profileId,
-        ),
-      ))
-    }
-  }, [
-    activeGenerations,
-    activeProfile,
-    deleting,
-    prompt,
-    showGeneration,
-  ])
 
   const saveProfile = async (input: ProfileInput) => {
     selectionRequest.current += 1
@@ -446,7 +406,7 @@ export function App() {
       <AppHeader
         activeRunCount={Object.keys(activeGenerations).length}
         cancelableGeneration={cancelableGeneration}
-        canGenerate={Boolean(activeProfile && prompt.trim())}
+        canGenerate={Boolean(activeProfile && prompt.trim()) && !episodeBusy}
         deleting={deleting}
         historyOpen={historyOpen}
         inert={compactHistory && historyOpen}
@@ -502,6 +462,22 @@ export function App() {
           pendingGeneration={pendingGeneration}
           pendingDelete={pendingDelete}
           inert={compactHistory && historyOpen}
+          profiles={profiles}
+          runs={runs}
+          episodes={episodes}
+          episodeBusy={episodeBusy}
+          rounds={rounds}
+          episodeAnimate={episodeAnimate}
+          episodeProgress={episodeProgress}
+          judgeProfileId={judgeProfileId}
+          scores={scores}
+          judging={judging}
+          compareIds={compareIds}
+          compareRecords={compareRecords}
+          compareScores={compareScores}
+          syncPlayback={syncPlayback}
+          leftCommand={leftCommand}
+          rightCommand={rightCommand}
           onPromptChange={setPrompt}
           onPersistPrompt={() => {
             if (prompt.trim()) {
@@ -516,6 +492,18 @@ export function App() {
           onCode={setCodeRun}
           onDelete={deleteRun}
           onSetBaseline={() => { void setAsBaseline() }}
+          onRoundsChange={setRounds}
+          onAnimateChange={setEpisodeAnimate}
+          onRunEpisode={() => {
+            void runEpisode(activeProfile, prompt, isDeleting)
+          }}
+          onCancelEpisode={cancelEpisode}
+          onJudgeProfileChange={chooseJudgeProfile}
+          onScore={() => { void scoreCurrent() }}
+          onCompareSelect={selectCompareRun}
+          onSyncChange={setSyncPlayback}
+          onPlaybackCommand={issuePlayback}
+          onSelectEpisodeRound={runId => { void selectRun(runId) }}
         />
       </div>
       {loading && (

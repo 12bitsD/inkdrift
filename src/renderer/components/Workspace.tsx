@@ -1,8 +1,20 @@
-import { DEFAULT_PROMPT } from '../../shared/types'
-import type { ModelProfile, RunMetadata, RunRecord } from '../../shared/types'
+import { DEFAULT_EPISODE_PROMPT, DEFAULT_PROMPT } from '../../shared/types'
+import type {
+  Episode,
+  EpisodeProgressEvent,
+  JudgeScore,
+  ModelProfile,
+  RunMetadata,
+  RunRecord,
+} from '../../shared/types'
 import type { ActiveGeneration } from '../types'
+import { CompareLab } from './CompareLab'
+import { EpisodeBar } from './EpisodeBar'
+import { EpisodeList } from './EpisodeList'
 import { Icon } from './Icon'
+import { JudgePanel } from './JudgePanel'
 import { RunPanel } from './RunPanel'
+import type { PlaybackCommand } from './SvgPlayer'
 
 type WorkspaceProps = {
   prompt: string
@@ -16,6 +28,22 @@ type WorkspaceProps = {
   pendingGeneration?: ActiveGeneration
   pendingDelete: string | null
   inert: boolean
+  profiles: ModelProfile[]
+  runs: RunMetadata[]
+  episodes: Episode[]
+  episodeBusy: boolean
+  rounds: number
+  episodeAnimate: boolean
+  episodeProgress: EpisodeProgressEvent | null
+  judgeProfileId: string | null
+  scores: JudgeScore[]
+  judging: boolean
+  compareIds: { left: string; right: string }
+  compareRecords: { left: RunRecord | null; right: RunRecord | null }
+  compareScores: { left: JudgeScore[]; right: JudgeScore[] }
+  syncPlayback: boolean
+  leftCommand: PlaybackCommand | null
+  rightCommand: PlaybackCommand | null
   onPromptChange: (value: string) => void
   onPersistPrompt: () => void
   onDismissMessage: () => void
@@ -23,6 +51,19 @@ type WorkspaceProps = {
   onCode: (run: RunRecord) => void
   onDelete: (run: RunMetadata) => Promise<void>
   onSetBaseline: () => void
+  onRoundsChange: (value: number) => void
+  onAnimateChange: (value: boolean) => void
+  onRunEpisode: () => void
+  onCancelEpisode: () => void
+  onJudgeProfileChange: (profileId: string | null) => void
+  onScore: () => void
+  onCompareSelect: (side: 'left' | 'right', runId: string) => void
+  onSyncChange: (value: boolean) => void
+  onPlaybackCommand: (
+    side: 'both' | 'left' | 'right',
+    type: PlaybackCommand['type'],
+  ) => void
+  onSelectEpisodeRound: (runId: string) => void
 }
 
 function PromptStrip({ prompt, deleting, onPromptChange, onPersistPrompt }: {
@@ -38,7 +79,7 @@ function PromptStrip({ prompt, deleting, onPromptChange, onPersistPrompt }: {
         <div className="prompt-heading">
           <div>
             <h2 id="prompt-heading">The brief</h2>
-            <p>One prompt. Many frames. Two points in time.</p>
+            <p>One prompt. Single frames or long self-refining episodes.</p>
           </div>
           <span
             className="prompt-shortcut"
@@ -169,6 +210,22 @@ export function Workspace({
   pendingGeneration,
   pendingDelete,
   inert,
+  profiles,
+  runs,
+  episodes,
+  episodeBusy,
+  rounds,
+  episodeAnimate,
+  episodeProgress,
+  judgeProfileId,
+  scores,
+  judging,
+  compareIds,
+  compareRecords,
+  compareScores,
+  syncPlayback,
+  leftCommand,
+  rightCommand,
   onPromptChange,
   onPersistPrompt,
   onDismissMessage,
@@ -176,12 +233,22 @@ export function Workspace({
   onCode,
   onDelete,
   onSetBaseline,
+  onRoundsChange,
+  onAnimateChange,
+  onRunEpisode,
+  onCancelEpisode,
+  onJudgeProfileChange,
+  onScore,
+  onCompareSelect,
+  onSyncChange,
+  onPlaybackCommand,
+  onSelectEpisodeRound,
 }: WorkspaceProps) {
   const currentEmptyTitle = activeProfile
     ? 'Your next SVG lands here'
     : 'Choose a model to begin'
   const currentEmptyDescription = activeProfile
-    ? 'Generate once, compare twice. Nothing is scored automatically.'
+    ? 'Generate once, or run an episode and watch the frames refine themselves.'
     : 'Open settings to add an OpenAI-compatible or Anthropic model profile.'
   return (
     <main className="workspace" id="workspace" inert={inert}>
@@ -190,6 +257,19 @@ export function Workspace({
         deleting={deleting}
         onPromptChange={onPromptChange}
         onPersistPrompt={onPersistPrompt}
+      />
+      <EpisodeBar
+        rounds={rounds}
+        animate={episodeAnimate}
+        busy={episodeBusy}
+        canRun={Boolean(activeProfile && prompt.trim()) && !deleting}
+        activeModelId={activeProfile?.modelId ?? ''}
+        progress={episodeProgress}
+        onRoundsChange={onRoundsChange}
+        onAnimateChange={onAnimateChange}
+        onLoadStarter={() => onPromptChange(DEFAULT_EPISODE_PROMPT)}
+        onRun={onRunEpisode}
+        onCancel={onCancelEpisode}
       />
       <AppMessage error={error} notice={notice} onDismiss={onDismissMessage} />
       <div className="comparison-heading">
@@ -234,8 +314,38 @@ export function Workspace({
           )}
         />
       </div>
+      <JudgePanel
+        current={current}
+        profiles={profiles}
+        judgeProfileId={judgeProfileId}
+        scores={scores}
+        busy={judging}
+        onJudgeProfileChange={onJudgeProfileChange}
+        onScore={onScore}
+      />
+      <CompareLab
+        runs={runs}
+        episodes={episodes}
+        leftId={compareIds.left}
+        rightId={compareIds.right}
+        left={compareRecords.left}
+        right={compareRecords.right}
+        leftScores={compareScores.left}
+        rightScores={compareScores.right}
+        sync={syncPlayback}
+        leftCommand={leftCommand}
+        rightCommand={rightCommand}
+        onSelect={onCompareSelect}
+        onSyncChange={onSyncChange}
+        onCommand={onPlaybackCommand}
+      />
+      <EpisodeList
+        episodes={episodes}
+        activeEpisodeId={episodeProgress?.episodeId ?? null}
+        onSelectRound={onSelectEpisodeRound}
+      />
       <footer className="workspace-footer">
-        <span>NO JUDGE</span><span>NO SCORE</span><span>JUST THE FRAMES</span>
+        <span>FRAMES</span><span>EPISODES</span><span>JUDGED FAIRLY</span>
       </footer>
     </main>
   )

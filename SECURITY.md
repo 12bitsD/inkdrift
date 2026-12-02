@@ -12,9 +12,9 @@ Include the affected platform and build, a minimal reproduction, the security im
 
 ## Sensitive boundaries
 
-- API keys are encrypted with Electron `safeStorage`; never attach `settings.json` to a report.
+- API keys live in the OS keychain (macOS Keychain, Windows DPAPI, Linux Secret Service); there is no plaintext fallback. Profiles created by the Electron version carry an `encryptedKey` blob that cannot be migrated and need the key re-entered once. Never attach `settings.json` to a report.
 - Renderer content is sandboxed and has no Node integration.
 - Model-generated SVG is untrusted and must remain sanitized.
-- Provider traffic goes to the configured OpenAI-compatible endpoint; do not submit private provider logs without redacting authorization headers and sensitive prompts.
+- Provider traffic goes to the configured OpenAI-compatible or Anthropic endpoint; do not submit private provider logs without redacting authorization headers and sensitive prompts.
 
 If private reporting is unavailable, contact the repository owner through GitHub rather than posting sensitive details publicly.

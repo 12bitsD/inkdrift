@@ -10,7 +10,12 @@ from urllib.parse import urlparse
 
 from nextloop import AnthropicProvider, ModelProvider, OpenAIProvider, ProviderError
 
-from .generation import GENERIC_PROVIDER_ERROR, generate_svg, provider_error_message
+from .generation import (
+    GENERIC_PROVIDER_ERROR,
+    generate_svg,
+    judge_svg,
+    provider_error_message,
+)
 from .responses import (
     OPENAI_ROUTES,
     ROUTE_AUTO,
@@ -20,7 +25,11 @@ from .responses import (
     OpenAIResponsesProvider,
 )
 
-MAX_REQUEST_BYTES = 1024 * 1024
+# A refine-round prompt embeds the previous SVG (up to svg.MAX_SVG_BYTES,
+# 4 MiB). JSON escaping can double that, so leave headroom for a worst-case
+# 2x-escaped SVG plus brief and request overhead; anything larger is
+# rejected rather than read without bound.
+MAX_REQUEST_BYTES = 12 * 1024 * 1024
 MAX_EXTRA_BODY_CHARS = 32_768
 REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh"})
 ANTHROPIC_THINKING_MODES = frozenset({"default", "enabled", "disabled"})
@@ -136,18 +145,7 @@ def base_url(value: Any) -> str:
     return raw.rstrip("/")
 
 
-def read_request() -> Mapping[str, Any]:
-    payload = sys.stdin.buffer.read(MAX_REQUEST_BYTES + 1)
-    if len(payload) > MAX_REQUEST_BYTES:
-        raise ValueError("request too large")
-    value = json.loads(payload)
-    if not isinstance(value, dict) or value.get("version") != 1:
-        raise ValueError("invalid request")
-    string(value["runId"], nonempty=True)
-    string(value["system"], nonempty=True)
-    string(value["prompt"], nonempty=True)
-    integer(value["maxOutputTokens"], 256, 1_000_000)
-    integer(value["timeoutMs"], 1_000, 900_000)
+def _read_provider(value: Mapping[str, Any]) -> dict[str, Any]:
     provider = value["provider"]
     if not isinstance(provider, dict):
         raise ValueError("invalid provider")
@@ -161,10 +159,18 @@ def read_request() -> Mapping[str, Any]:
     provider["route"] = route
     string(provider["modelId"], nonempty=True)
     provider["baseUrl"] = base_url(provider["baseUrl"])
+    return provider
+
+
+def _read_optional_parameters(
+    value: dict[str, Any],
+    provider_type: str,
+) -> None:
     if "temperature" in value:
-        value["temperature"] = number(
-            value["temperature"], 0, 1 if provider_type == "anthropic" else 2
-        )
+        limit = 2
+        if provider_type == "anthropic":
+            limit = 1
+        value["temperature"] = number(value["temperature"], 0, limit)
     if "topP" in value:
         value["topP"] = number(value["topP"], 0, 1)
     if "topK" in value:
@@ -179,6 +185,26 @@ def read_request() -> Mapping[str, Any]:
         value["thinkingBudgetTokens"] = integer(value["thinkingBudgetTokens"], 1024, 1_000_000)
     if "extraBody" in value:
         value["extraBody"] = extra_body(value["extraBody"])
+
+
+def read_request() -> Mapping[str, Any]:
+    payload = sys.stdin.buffer.read(MAX_REQUEST_BYTES + 1)
+    if len(payload) > MAX_REQUEST_BYTES:
+        raise ValueError("request too large")
+    value = json.loads(payload)
+    if not isinstance(value, dict) or value.get("version") != 1:
+        raise ValueError("invalid request")
+    task = value.get("task", "generate")
+    if task not in {"generate", "judge"}:
+        raise ValueError("invalid task")
+    value["task"] = task
+    string(value["runId"], nonempty=True)
+    string(value["system"], nonempty=True)
+    string(value["prompt"], nonempty=True)
+    integer(value["maxOutputTokens"], 256, 1_000_000)
+    integer(value["timeoutMs"], 1_000, 900_000)
+    provider = _read_provider(value)
+    _read_optional_parameters(value, provider["type"])
     return value
 
 
@@ -283,7 +309,8 @@ def provider(request: Mapping[str, Any]) -> ModelProvider:
 def main() -> int:
     try:
         request = read_request()
-        result = asyncio.run(generate_svg(request, provider(request)))
+        run = judge_svg if request["task"] == "judge" else generate_svg
+        result = asyncio.run(run(request, provider(request)))
     except (KeyError, TypeError, ValueError, json.JSONDecodeError):
         result = {"kind": "failed", "code": "invalid-input", "message": "Invalid worker input"}
     except Exception as error:
@@ -295,7 +322,7 @@ def main() -> int:
             else GENERIC_PROVIDER_ERROR,
         }
     sys.stdout.write(json.dumps(result, ensure_ascii=False, separators=(",", ":")) + "\n")
-    return 0 if result.get("kind") == "succeeded" else 1
+    return 0 if result.get("kind") in {"succeeded", "judged"} else 1
 
 
 if __name__ == "__main__":

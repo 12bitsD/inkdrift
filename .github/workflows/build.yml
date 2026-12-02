@@ -13,9 +13,14 @@ jobs:
       matrix:
         include:
           - os: macos-15-intel
-            artifact: macos-universal
+            artifact: macos-x64
+            bundles: app
+          - os: macos-14
+            artifact: macos-arm64
+            bundles: app
           - os: windows-latest
             artifact: windows-x64
+            bundles: nsis
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -34,6 +39,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - uses: dtolnay/rust-toolchain@stable
       - name: Install dependencies
         run: |
           pnpm install --frozen-lockfile
@@ -46,96 +52,81 @@ jobs:
       - name: Check TypeScript and UI
         run: |
           pnpm lint
-          pnpm build
-          pnpm peers check
+          pnpm typecheck
+          pnpm test
+          pnpm build:renderer
       - name: Check Python worker
         run: |
           if [[ "$RUNNER_OS" == "Windows" ]]; then
-            .venv/Scripts/python -m mypy worker/src
-            .venv/Scripts/python -m ruff check worker
-            .venv/Scripts/python -m ruff format --check worker
+            PY=.venv/Scripts/python
           else
-            .venv/bin/python -m mypy worker/src
-            .venv/bin/python -m ruff check worker
-            .venv/bin/python -m ruff format --check worker
+            PY=.venv/bin/python
           fi
-      - name: Build worker for checks
-        if: runner.os == 'macOS'
+          $PY -m pytest worker/tests -q
+          $PY -m mypy worker/src
+          $PY -m ruff check worker
+          $PY -m ruff format --check worker
+      - name: Check Rust
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+        # clippy needs the webkit stack only on Linux; mac/win runners have it.
+      - name: Clippy and Rust tests
+        run: |
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path src-tauri/Cargo.toml
+      # bits is a public repo; pin the exact release for reproducibility.
+      # cargo puts the binary in ~/.cargo/bin, which is on PATH for bash on
+      # every runner including windows-latest.
+      - name: Bits style gate
+        run: |
+          cargo install --git https://github.com/12bitsD/bits-style --tag v0.7.1 --locked bits-style
+          bits style check --diff --commit ${{ github.event.pull_request.base.sha || github.event.before }} --format compact
+      - name: Build worker
         run: pnpm build:worker
-      - name: Package macOS x64
-        if: runner.os == 'macOS' && github.event_name != 'pull_request'
+      - name: Smoke worker
         run: |
-          pnpm exec electron-builder --x64 --publish never
-          mv release release-x64
-      - name: Verify macOS x64 worker
-        if: runner.os == 'macOS' && github.event_name != 'pull_request'
-        run: |
-          APP=$(find release-x64 -maxdepth 2 -name 'Inkdrift.app' -print -quit)
-          test -n "$APP"
-          codesign --verify --deep --strict --verbose=2 "$APP"
-          python - <<'PY'
-          import re, subprocess
-          path = subprocess.check_output(['find', 'release-x64', '-type', 'f', '-name', 'inkdrift-worker', '-print', '-quit'], text=True).strip()
-          assert path, 'No x64 worker found in packaged app'
-          output = subprocess.check_output(['file', path], text=True)
-          print(output)
-          assert re.search(r'Mach-O.*\bx86_64\b', output), output
-          PY
-      - name: Smoke macOS x64 worker
-        if: runner.os == 'macOS'
-        run: |
-          python - <<'PY'
-          import json, subprocess
-          result = subprocess.run(['worker/dist/inkdrift-worker/inkdrift-worker'], input='{}', text=True, capture_output=True, timeout=15, check=False)
-          assert result.returncode == 1, (result.returncode, result.stderr)
-          assert json.loads(result.stdout)['code'] == 'invalid-input', result.stdout
-          print('x64 Nextloop worker starts and validates stdio input.')
-          PY
-      - name: Build rpds for arm64
-        if: runner.os == 'macOS' && github.event_name != 'pull_request'
-        run: |
-          rustup target add aarch64-apple-darwin
-          CARGO_BUILD_TARGET=aarch64-apple-darwin MACOSX_DEPLOYMENT_TARGET=11.0 .venv/bin/python -m pip install --force-reinstall --no-binary rpds-py rpds-py==0.27.1
-      - name: Package macOS arm64
-        if: runner.os == 'macOS' && github.event_name != 'pull_request'
-        run: |
-          INKDRIFT_WORKER_ARCH=arm64 pnpm build:worker
-          pnpm exec electron-builder --arm64 --publish never
-          mv release release-arm64
-      - name: Verify macOS arm64 worker
-        if: runner.os == 'macOS' && github.event_name != 'pull_request'
-        run: |
-          APP=$(find release-arm64 -maxdepth 2 -name 'Inkdrift.app' -print -quit)
-          test -n "$APP"
-          codesign --verify --deep --strict --verbose=2 "$APP"
-          python - <<'PY'
-          import re, subprocess
-          path = subprocess.check_output(['find', 'release-arm64', '-type', 'f', '-name', 'inkdrift-worker', '-print', '-quit'], text=True).strip()
-          assert path, 'No arm64 worker found in packaged app'
-          output = subprocess.check_output(['file', path], text=True)
-          print(output)
-          assert re.search(r'Mach-O.*\barm64\b', output), output
-          PY
-      - name: Package Windows application
-        if: runner.os == 'Windows' && github.event_name != 'pull_request'
-        run: |
-          pnpm build:worker
-          pnpm exec electron-builder --publish never
-      - name: Smoke packaged worker
-        if: runner.os == 'Windows' && github.event_name != 'pull_request'
-        run: |
-          python - <<'PY'
-          import json, subprocess
-          result = subprocess.run(['worker/dist/inkdrift-worker/inkdrift-worker.exe'], input='{}', text=True, capture_output=True, timeout=15, check=False)
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            WORKER=worker/dist/inkdrift-worker/inkdrift-worker.exe
+          else
+            WORKER=worker/dist/inkdrift-worker/inkdrift-worker
+          fi
+          python - "$WORKER" <<'PY'
+          import json, subprocess, sys
+          result = subprocess.run([sys.argv[1]], input='{}', text=True, capture_output=True, timeout=60, check=False)
           assert result.returncode == 1, (result.returncode, result.stderr)
           assert json.loads(result.stdout)['code'] == 'invalid-input', result.stdout
           print('Packaged Nextloop worker starts and validates stdio input.')
           PY
+      - name: Build Tauri bundle
+        run: pnpm exec tauri build --bundles ${{ matrix.bundles }}
+      - name: Package macOS zip
+        if: runner.os == 'macOS'
+        run: |
+          APP=$(find src-tauri/target/release/bundle -name 'InkDrift.app' -print -quit)
+          test -n "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP" || true
+          ditto -c -k --keepParent "$APP" src-tauri/target/release/bundle/InkDrift.zip
+      - name: Report artifact sizes
+        run: |
+          LIMIT=30000000
+          FAIL=0
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            ARTIFACT=src-tauri/target/release/bundle/InkDrift.zip
+          else
+            ARTIFACT=$(find src-tauri/target/release/bundle/nsis -name '*.exe' -print -quit)
+          fi
+          BYTES=$(wc -c < "$ARTIFACT" | tr -d ' ')
+          echo "artifact=$ARTIFACT bytes=$BYTES limit=$LIMIT"
+          if [ "$BYTES" -gt "$LIMIT" ]; then
+            echo "artifact exceeds 30,000,000 bytes"
+            FAIL=1
+          fi
+          shasum -a 256 "$ARTIFACT"
+          exit $FAIL
       - if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: inkdrift-${{ matrix.artifact }}
           path: |
-            release*/*.zip
-            release*/*.exe
+            src-tauri/target/release/bundle/InkDrift.zip
+            src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error

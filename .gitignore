@@ -1,7 +1,7 @@
 node_modules/
 dist-renderer/
-dist-electron/
-release/
+src-tauri/target/
+src-tauri/gen/
 .venv/
 __pycache__/
 *.pyc
