@@ -605,6 +605,43 @@ mod tests {
     }
     #[cfg(unix)]
     #[test]
+    fn pre_cancelled_execute_never_spawns_worker() {
+        // A run that was already cancelled must fail as "cancelled"
+        // without ever starting a process: classification must not depend
+        // on spawn/exit behavior of the worker binary.
+        use std::fs;
+        let dir = tempfile::TempDir::new().unwrap();
+        let marker = dir.path().join("spawned");
+        let script = dir.path().join("marker-worker.sh");
+        fs::write(
+            &script,
+            format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+        )
+        .unwrap();
+        let mut permissions = fs::metadata(&script).unwrap().permissions();
+        use std::os::unix::fs::PermissionsExt;
+        permissions.set_mode(0o755);
+        fs::set_permissions(&script, permissions).unwrap();
+        let spec = WorkerSpec::Override {
+            program: script.to_str().unwrap().to_owned(),
+        };
+        let active = Arc::new(ActiveRun::new());
+        active.cancel();
+        let outcome = execute(
+            &spec,
+            &flood_profile(),
+            "key",
+            &Uuid::new_v4(),
+            "prompt",
+            "judge",
+            &active,
+        );
+        assert_eq!(outcome.unwrap_err().code, "cancelled");
+        assert!(!marker.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn cancel_before_spawn_registration_still_kills() {
         use std::fs;
         let dir = tempfile::TempDir::new().unwrap();
