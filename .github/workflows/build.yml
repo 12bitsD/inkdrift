@@ -124,7 +124,7 @@ jobs:
             echo "artifact exceeds 30,000,000 bytes"
             FAIL=1
           fi
-          shasum -a 256 "$ARTIFACT"
+          sha256sum "$ARTIFACT"
           exit $FAIL
       - if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
