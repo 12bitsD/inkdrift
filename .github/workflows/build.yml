@@ -15,7 +15,7 @@ jobs:
           - os: macos-15-intel
             artifact: macos-x64
             bundles: app
-          - os: macos-14
+          - os: macos-15
             artifact: macos-arm64
             bundles: app
           - os: windows-latest
@@ -66,20 +66,7 @@ jobs:
           $PY -m mypy worker/src
           $PY -m ruff check worker
           $PY -m ruff format --check worker
-      - name: Check Rust
-        run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-        # clippy needs the webkit stack only on Linux; mac/win runners have it.
-      - name: Clippy and Rust tests
-        run: |
-          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-          cargo test --manifest-path src-tauri/Cargo.toml
-      # bits is a public repo; pin the exact release for reproducibility.
-      # cargo puts the binary in ~/.cargo/bin, which is on PATH for bash on
-      # every runner including windows-latest.
-      - name: Bits style gate
-        run: |
-          cargo install --git https://github.com/12bitsD/bits-style --tag v0.7.1 --locked bits-style
-          bits style check --diff --commit ${{ github.event.pull_request.base.sha || github.event.before }} --format compact
+      # Tauri's build script validates bundled resources even for cargo test.
       - name: Build worker
         run: pnpm build:worker
       - name: Smoke worker
@@ -96,6 +83,20 @@ jobs:
           assert json.loads(result.stdout)['code'] == 'invalid-input', result.stdout
           print('Packaged Nextloop worker starts and validates stdio input.')
           PY
+      - name: Check Rust
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+        # clippy needs the webkit stack only on Linux; mac/win runners have it.
+      - name: Clippy and Rust tests
+        run: |
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path src-tauri/Cargo.toml
+      # bits is a public repo; pin the exact release for reproducibility.
+      # cargo puts the binary in ~/.cargo/bin, which is on PATH for bash on
+      # every runner including windows-latest.
+      - name: Bits style gate
+        run: |
+          cargo install --git https://github.com/12bitsD/bits-style --tag v0.7.1 --locked bits-style
+          bits style check --diff --commit ${{ github.event.pull_request.base.sha || github.event.before }} --format compact
       - name: Build Tauri bundle
         run: pnpm exec tauri build --bundles ${{ matrix.bundles }}
       - name: Package macOS zip

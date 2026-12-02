@@ -18,6 +18,7 @@ pnpm install
 python3.11 -m venv .venv
 .venv/bin/python -m pip install -e 'worker[dev,build]'
 # Windows: .venv/Scripts/python -m pip install -e 'worker[dev,build]'
+pnpm build:worker
 pnpm dev
 ```
 

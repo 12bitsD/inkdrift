@@ -191,6 +191,7 @@ pnpm install
 python3.11 -m venv .venv
 .venv/bin/python -m pip install -e 'worker[dev,build]'
 # Windows: .venv/Scripts/python -m pip install -e 'worker[dev,build]'
+pnpm build:worker
 pnpm dev   # vite renderer + cargo tauri dev
 ```
 
@@ -208,6 +209,7 @@ pnpm dev   # vite renderer + cargo tauri dev
   .venv/bin/python -m ruff check worker
   .venv/bin/python -m ruff format --check worker
   .venv/bin/python -m pytest worker/tests
+  pnpm build:worker  # Tauri validates this resource during Rust checks too
   cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
   cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
   cargo test --manifest-path src-tauri/Cargo.toml
