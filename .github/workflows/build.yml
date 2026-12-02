@@ -29,6 +29,9 @@ jobs:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The Bits diff gate checks against the push's parent commit.
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
         with:
           version: 12.5.1
