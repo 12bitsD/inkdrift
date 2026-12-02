@@ -121,7 +121,6 @@ fn overall_score(dimensions: &JudgeDimensions) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worker::testutil::record;
 
     #[test]
     fn overall_score_is_dimension_mean() {
@@ -139,6 +138,7 @@ mod tests {
         use crate::credentials::FakeBackend;
         use crate::store::Store;
         use crate::validate::ProfileInput;
+        use crate::worker::testutil::record;
         let dir = tempfile::TempDir::new().unwrap();
         let store = Store::new(
             dir.path().to_path_buf(),

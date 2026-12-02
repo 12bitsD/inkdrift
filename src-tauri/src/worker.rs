@@ -135,6 +135,9 @@ pub(crate) fn execute(
     task: &str,
     active: &Arc<ActiveRun>,
 ) -> RunOutcome {
+    if active.is_cancelled() {
+        return Err(cancelled_failure());
+    }
     let payload = worker_payload(profile, run_id, prompt, task);
     let response = spawn_worker(spec, profile, api_key, payload, active)?;
     if active.is_cancelled() {
@@ -525,6 +528,7 @@ mod tests {
         assert_eq!(failure.code, "invalid-input");
         assert_eq!(failure.message, "Invalid worker input");
     }
+    #[cfg(unix)]
     fn flood_profile() -> ModelProfile {
         ModelProfile {
             id: Uuid::new_v4(),
