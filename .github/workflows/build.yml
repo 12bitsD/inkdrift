@@ -102,12 +102,21 @@ jobs:
           bits style check --diff --commit ${{ github.event.pull_request.base.sha || github.event.before }} --format compact
       - name: Build Tauri bundle
         run: pnpm exec tauri build --bundles ${{ matrix.bundles }}
+      - name: Ad-hoc sign macOS app
+        if: runner.os == 'macOS'
+        run: |
+          APP=$(find src-tauri/target/release/bundle -name 'InkDrift.app' -print -quit)
+          test -n "$APP"
+          if [ -z "$APPLE_CERTIFICATE" ] && [ -z "$APPLE_SIGNING_IDENTITY" ]; then
+            xattr -crs "$APP"
+            codesign --force --deep --sign - "$APP"
+          fi
       - name: Package macOS zip
         if: runner.os == 'macOS'
         run: |
           APP=$(find src-tauri/target/release/bundle -name 'InkDrift.app' -print -quit)
           test -n "$APP"
-          codesign --verify --deep --strict --verbose=2 "$APP" || true
+          codesign --verify --deep --strict --verbose=2 "$APP"
           ditto -c -k --keepParent "$APP" src-tauri/target/release/bundle/InkDrift.zip
       - name: Report artifact sizes
         run: |

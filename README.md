@@ -59,12 +59,12 @@ Open [**Actions → latest successful build**](https://github.com/12bitsD/inkdri
 | macOS Intel | `inkdrift-macos-x64` | x64 ZIP |
 | Windows x64 | `inkdrift-windows-x64` | NSIS installer |
 
-Builds are ad-hoc signed (so macOS validates the bundle structure) but are not signed with an Apple Developer ID or notarized. Only download packages from this repository's own Releases or Actions runs.
+Builds are ad-hoc signed (so macOS validates the bundle structure) but are not signed with an Apple Developer ID or notarized. Only download packages from this repository's own Releases or Actions runs. If you downloaded `v0.3.0` and macOS reports that `InkDrift` is damaged and cannot be opened, delete it and install `v0.3.1` or later — the `v0.3.0` macOS bundles were missing their bundle-level code signature, which removing quarantine attributes cannot fix.
 
-On macOS 15 and later, Gatekeeper blocks unnotarized downloads on first launch. Try opening `Inkdrift.app` once, then choose **System Settings → Privacy & Security → Open Anyway**. Alternatively, after moving `Inkdrift.app` to `/Applications`, remove the download quarantine flag:
+On macOS 15 and later, Gatekeeper blocks unnotarized downloads on first launch. Try opening `InkDrift.app` once, then choose **System Settings → Privacy & Security → Open Anyway**. Alternatively, after moving `InkDrift.app` to `/Applications`, remove the download quarantine flag:
 
 ```bash
-xattr -dr com.apple.quarantine /Applications/Inkdrift.app
+xattr -dr com.apple.quarantine /Applications/InkDrift.app
 ```
 
 ### Configure a model
