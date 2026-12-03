@@ -35,6 +35,7 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
+          workspaces: src-tauri
           shared-key: check-dev
           cache-all-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -61,7 +62,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: worker/dist
-          key: worker-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worker/pyproject.toml', 'worker/src/**', 'scripts/build-worker.mjs') }}
+          key: worker-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worker/pyproject.toml', 'worker/src/inkdrift_worker/**/*.py', 'worker/src/inkdrift_worker_cli.py', 'scripts/build-worker.mjs') }}
       # Tauri's build script validates bundled resources even for cargo test.
       - name: Build worker
         if: steps.worker-cache.outputs.cache-hit != 'true'
@@ -81,7 +82,7 @@ jobs:
         if: steps.bits-cache.outputs.cache-hit != 'true'
         run: cargo install --git https://github.com/12bitsD/bits-style --tag v0.7.1 --locked bits-style
       - name: Bits style gate
-        run: bits style check --diff --commit ${{ github.event.pull_request.base.sha || github.event.before }} --format compact
+        run: bits style check --diff --commit ${{ github.event.pull_request.base.sha || github.event.before || github.sha }} --format compact
 
   desktop:
     strategy:
@@ -124,6 +125,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
+          workspaces: src-tauri
           shared-key: package-release-${{ matrix.os }}
           cache-all-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -134,7 +136,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: worker/dist
-          key: worker-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worker/pyproject.toml', 'worker/src/**', 'scripts/build-worker.mjs') }}
+          key: worker-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worker/pyproject.toml', 'worker/src/inkdrift_worker/**/*.py', 'worker/src/inkdrift_worker_cli.py', 'scripts/build-worker.mjs') }}
       - name: Build worker
         if: steps.worker-cache.outputs.cache-hit != 'true'
         run: |
