@@ -27,9 +27,13 @@ jobs:
         with:
           # The Bits diff gate checks against the push's parent commit.
           fetch-depth: 0
+      - name: Restore cached apt archives
+        uses: actions/cache@v4
+        with:
+          path: /var/cache/apt/archives
+          key: apt-webkit-v1-${{ runner.os }}-${{ runner.arch }}
       - name: Install Linux WebKit dependencies
         run: |
-          sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
             libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
       - uses: pnpm/action-setup@v4
@@ -51,7 +55,7 @@ jobs:
         with:
           workspaces: src-tauri
           shared-key: check-dev-nodebug
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
       - name: Restore cached Python venv
         id: venv-cache
         uses: actions/cache@v4
