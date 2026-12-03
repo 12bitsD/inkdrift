@@ -31,6 +31,7 @@ pub struct ModelProfile {
     pub thinking_budget_tokens: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_body: Option<serde_json::Map<String, serde_json::Value>>,
+    #[serde(default)]
     pub has_api_key: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub legacy_key: bool,
@@ -159,6 +160,7 @@ pub struct JudgeScore {
     pub judge_model_id: String,
     pub self_judge: bool,
     pub status: String,
+    #[serde(default)]
     pub dimensions: Option<JudgeDimensions>,
     pub overall: Option<f64>,
     pub critique: Option<String>,

@@ -34,6 +34,15 @@ MAX_EXTRA_BODY_CHARS = 32_768
 REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh"})
 ANTHROPIC_THINKING_MODES = frozenset({"default", "enabled", "disabled"})
 SAMPLING_PARAMETER_KEYS = ("temperature", "top_p", "top_k")
+OPTIONAL_INPUT_KEYS = (
+    "temperature",
+    "topP",
+    "topK",
+    "reasoningEffort",
+    "anthropicThinking",
+    "thinkingBudgetTokens",
+    "extraBody",
+)
 UNSAFE_OBJECT_KEYS = frozenset({"__proto__", "constructor", "prototype"})
 RESERVED_EXTRA_BODY_KEYS = frozenset(
     {
@@ -162,10 +171,17 @@ def _read_provider(value: Mapping[str, Any]) -> dict[str, Any]:
     return provider
 
 
+def _drop_null_optionals(value: dict[str, Any]) -> None:
+    for key in OPTIONAL_INPUT_KEYS:
+        if value.get(key) is None:
+            value.pop(key, None)
+
+
 def _read_optional_parameters(
     value: dict[str, Any],
     provider_type: str,
 ) -> None:
+    _drop_null_optionals(value)
     if "temperature" in value:
         limit = 2
         if provider_type == "anthropic":

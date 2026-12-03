@@ -1,8 +1,8 @@
+import { compareProfileOptions } from '../../shared/compare'
 import { latestSucceededScore } from '../../shared/episode'
 import type {
-  Episode,
   JudgeScore,
-  RunMetadata,
+  ModelProfile,
   RunRecord,
 } from '../../shared/types'
 import { SvgPlayer } from './SvgPlayer'
@@ -11,10 +11,8 @@ import type { PlaybackCommand } from './SvgPlayer'
 type Side = 'left' | 'right'
 
 type CompareLabProps = {
-  runs: RunMetadata[]
-  episodes: Episode[]
-  leftId: string
-  rightId: string
+  profiles: ModelProfile[]
+  compareProfileIds: { left: string; right: string }
   left: RunRecord | null
   right: RunRecord | null
   leftScores: JudgeScore[]
@@ -22,39 +20,29 @@ type CompareLabProps = {
   sync: boolean
   leftCommand: PlaybackCommand | null
   rightCommand: PlaybackCommand | null
-  onSelect: (side: Side, runId: string) => void
+  onSelect: (side: Side, profileId: string) => void
   onSyncChange: (value: boolean) => void
   onCommand: (side: 'both' | Side, type: PlaybackCommand['type']) => void
 }
 
-function runLabel(run: RunMetadata, episodes: Episode[]): string {
-  const episode = run.episodeId
-    ? episodes.find(candidate => candidate.id === run.episodeId)
-    : undefined
-  const round = episode && run.roundIndex
-    ? `${episode.profileName} r${String(run.roundIndex)}/${String(episode.maxRounds)}`
-    : `${run.profileName} single`
-  return `${round} · ${run.modelId} · ${run.status} · ${run.createdAt.slice(0, 16).replace('T', ' ')}`
-}
-
-function SideMeta({ run, scores, label }: {
+function SideMeta({ run, scores, profileSelected }: {
   run: RunRecord | null
   scores: JudgeScore[]
-  label: string
+  profileSelected: boolean
 }) {
   if (!run) {
-    return <p className="compare-meta">Select a {label} frame.</p>
+    return (
+      <p className="compare-meta">
+        {profileSelected
+          ? 'No baseline saved for this model and brief. Generate a frame and choose Set as baseline.'
+          : 'Select a model to view its baseline.'}
+      </p>
+    )
   }
   const score = latestSucceededScore(scores)
   return (
     <div className="compare-meta">
-      <span>{run.profileName} · {run.modelId}</span>
-      <span>
-        {run.episodeId
-          ? `Round ${String(run.roundIndex ?? '?')} of episode`
-          : 'Single generation'}
-        {' · '}{run.status}
-      </span>
+      <span>{run.profileName} · {run.modelId} · Baseline</span>
       {score && (
         <span className="compare-score">
           Score {score.overall?.toFixed(1)} by {score.judgeProfileName}
@@ -66,10 +54,8 @@ function SideMeta({ run, scores, label }: {
 }
 
 export function CompareLab({
-  runs,
-  episodes,
-  leftId,
-  rightId,
+  profiles,
+  compareProfileIds,
   left,
   right,
   leftScores,
@@ -81,35 +67,24 @@ export function CompareLab({
   onSyncChange,
   onCommand,
 }: CompareLabProps) {
-  const options = runs.filter(run => run.hasSvg)
+  const options = compareProfileOptions(profiles)
   return (
     <section className="compare-lab" aria-label="Comparison lab">
       <div className="compare-controls">
-        <span className="eyebrow">COMPARE LAB</span>
-        <select
-          aria-label="Left frame"
-          value={leftId}
-          onChange={event => onSelect('left', event.target.value)}
-        >
-          <option value="">Left frame…</option>
-          {options.map(run => (
-            <option key={run.id} value={run.id}>
-              {runLabel(run, episodes)}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Right frame"
-          value={rightId}
-          onChange={event => onSelect('right', event.target.value)}
-        >
-          <option value="">Right frame…</option>
-          {options.map(run => (
-            <option key={run.id} value={run.id}>
-              {runLabel(run, episodes)}
-            </option>
-          ))}
-        </select>
+        <span className="eyebrow">COMPARE BASELINES</span>
+        {(['left', 'right'] as const).map(side => (
+          <select
+            key={side}
+            aria-label={`${side} model baseline`}
+            value={compareProfileIds[side]}
+            onChange={event => onSelect(side, event.target.value)}
+          >
+            <option value="">Select {side} model…</option>
+            {options.map(option => (
+              <option key={option.id} value={option.id}>{option.label}</option>
+            ))}
+          </select>
+        ))}
         <div className="playback-controls" role="group" aria-label="Playback">
           {(['play', 'pause', 'replay'] as const).map(action => (
             <button
@@ -144,10 +119,10 @@ export function CompareLab({
                     svg={record.svg}
                     command={sideCommand}
                     startPaused
-                    title={`${side} frame`}
+                    title={`${side} baseline`}
                   />
                 )
-                : <div className="compare-empty">No {side} frame</div>}
+                : <div className="compare-empty">No {side} baseline</div>}
               {!sync && record?.svg && (
                 <div
                   className="playback-controls"
@@ -166,7 +141,11 @@ export function CompareLab({
                   ))}
                 </div>
               )}
-              <SideMeta run={record} scores={scores} label={side} />
+              <SideMeta
+                run={record}
+                scores={scores}
+                profileSelected={Boolean(compareProfileIds[side])}
+              />
             </div>
           )
         })}

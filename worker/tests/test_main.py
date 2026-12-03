@@ -63,6 +63,22 @@ class ReadRequestTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             read(payload)
 
+    def test_treats_null_optional_parameters_as_omitted(self):
+        raw = json.loads(request_payload("draw"))
+        optional_keys = (
+            "temperature",
+            "topP",
+            "topK",
+            "reasoningEffort",
+            "anthropicThinking",
+            "thinkingBudgetTokens",
+            "extraBody",
+        )
+        raw.update(dict.fromkeys(optional_keys))
+        parsed = read(json.dumps(raw).encode())
+        for key in optional_keys:
+            self.assertNotIn(key, parsed)
+
 
 if __name__ == "__main__":
     unittest.main()

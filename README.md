@@ -103,7 +103,7 @@ The default brief is intentionally simple:
 Generate an SVG of Charmander riding a bicycle. Return only the SVG code, without Markdown fences or explanation.
 ```
 
-Generate once. When you get a useful reference frame, choose **Set as baseline**. Generate again later and compare.
+Switch between **One-shot** and **Episode** modes above the brief. In **One-shot** mode, generate once; when you get a useful reference frame, choose **Set as baseline**, then generate again later and compare. The header action button, `Cmd / Ctrl + Enter`, and the brief's reset button always follow the selected mode.
 
 The left sidebar keeps one persistent entry per profile under **Models**. Select different profiles and start them **concurrently**; each profile has one active generation at a time, with independent cancellation and History writes. While a model is connecting, the Current panel shows a spinner and an elapsed-time / timeout-budget bar. The bar measures time, not model completion. The top action bar is sticky so Settings and Generate/Cancel stay available while scrolling.
 
@@ -112,7 +112,7 @@ Every **History** record has its own delete action with confirmation. Opening a 
 <table>
   <tr>
     <td><code>Cmd / Ctrl + Enter</code></td>
-    <td>Generate a new frame</td>
+    <td>Generate a frame (One-shot) or run an Episode</td>
     <td><code>↑ / ↓</code></td>
     <td>Move through History</td>
   </tr>
@@ -128,11 +128,11 @@ Baselines are scoped by **model profile + prompt hash**. Generating never replac
 
 ### Episodes
 
-**Run episode** starts a long self-refining loop (1–50 rounds, default 50). Every round is a real, independent model call: its prompt contains the previous round's SVG plus a structured critique-and-refine instruction, and its raw response, sanitized SVG, and metadata are persisted immediately — even if you cancel or the app restarts. A failed round stops the episode; cancelling keeps every completed round. Episodes interrupted by an app restart are marked **Interrupted** on the next launch.
+Switch to **Episode** mode to see round controls and the episode timeline. **Run episode** starts a long self-refining loop (1–50 rounds, default 50). Every round is a real, independent model call: its prompt contains the previous round's SVG plus a structured critique-and-refine instruction, and its raw response, sanitized SVG, and metadata are persisted immediately — even if you cancel or the app restarts. A failed round stops the episode; cancelling keeps every completed round. Episodes interrupted by an app restart are marked **Interrupted** on the next launch.
 
 ### LLM judge
 
-Pick any configured profile as the judge, then **Score this frame**. The judge call is a separate task with its own strict JSON contract — composition, expressiveness, technicalQuality, promptAdherence (0–10 each) plus a written critique; the overall score is the mean. A response that doesn't parse is recorded as **failed**, never as a default score. Every score freezes the judge's identity (profile name, model ID, prompt version, timestamp) and is flagged **self-judged** when the judge profile is the frame's own profile. Episodes never call the judge on their own — 50 rounds stay 50 paid calls.
+Pick any configured profile and choose **Score this frame**, or choose **Score all** to run every profile's judge concurrently; starting one judge never blocks another. The judge returns a single overall score (0.0–10.0) plus a brief critique under a strict deduction rubric (`judge-v2-strict`): most competent outputs land in 3.0–6.5, 8.0+ requires refined portfolio-grade craft, and 9.0+ is reserved for near-flawless work. A response that doesn't parse is recorded as **failed**, never as a default score. Every score freezes the judge's identity (profile name, model ID, prompt version, timestamp) and is flagged **self-judged** when the judge profile is the frame's own profile. Episodes never call the judge on their own — 50 rounds stay 50 paid calls.
 
 ### Animated SVG
 
@@ -140,7 +140,7 @@ Sanitized SVG may use SMIL animation (`animate`, `animateTransform`, `animateMot
 
 ### Compare Lab
 
-Pick any two frames — a single generation versus an episode round with the same prompt, or rounds from different profiles — and inspect them side by side with round number, model, status, and the latest score with its judge identity. Scores always stay attached to the frame they were given to.
+Pick a model profile on each side to compare their saved **Baselines** for the current brief side by side, with synced SMIL playback and the latest score for each baseline. Scores always stay attached to the frame they were given to.
 
 ## How it works
 

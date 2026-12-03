@@ -127,6 +127,46 @@ fn legacy_profiles_need_key_reentry() {
     assert_eq!(state.prompt, "legacy prompt");
 }
 
+#[test]
+fn electron_settings_without_has_api_key_load_and_save() {
+    let (_dir, store) = test_store();
+    let profile_id = Uuid::new_v4();
+    // Electron's zod schema stripped hasApiKey before writing settings.json.
+    let electron = serde_json::json!({
+        "version": 1,
+        "activeProfileId": profile_id,
+        "prompt": "legacy prompt",
+        "profiles": [{
+            "id": profile_id,
+            "name": "Electron",
+            "providerType": "openai",
+            "apiRoute": "auto",
+            "baseUrl": "https://api.openai.com/v1",
+            "modelId": "gpt-4o",
+            "timeoutMs": 900000,
+            "maxOutputTokens": 64000,
+            "reasoningEffort": "high",
+            "encryptedKey": "deadbeef"
+        }]
+    });
+    fs::write(
+        store.root.join("settings.json"),
+        serde_json::to_vec(&electron).unwrap(),
+    )
+    .unwrap();
+    let state = store.get_state().unwrap();
+    assert_eq!(state.profiles.len(), 1);
+    assert!(!state.profiles[0].has_api_key);
+    assert!(state.profiles[0].legacy_key);
+
+    let profiles = store
+        .save_profile(&profile_input(profile_id, Some("fresh-key")))
+        .unwrap();
+    assert_eq!(profiles.len(), 1);
+    assert!(profiles[0].has_api_key);
+    assert!(!profiles[0].legacy_key);
+}
+
 fn profile_input(
     id: Uuid,
     api_key: Option<&str>,

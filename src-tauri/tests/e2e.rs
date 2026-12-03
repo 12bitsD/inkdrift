@@ -91,6 +91,66 @@ fn episode_runs_three_rounds_and_persists_each() {
     assert_eq!(round_events.len(), 3);
 }
 
+#[cfg(unix)]
+#[test]
+fn judge_allows_concurrent_frames_on_same_profile() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    let (_dir, store, _runner, profile_id) = setup();
+    let gate = TempDir::new().unwrap();
+    let release = gate.path().join("release");
+    let started = gate.path().join("started");
+    let script = gate.path().join("gated-worker.sh");
+    let judged = concat!(
+        r#"{\"kind\":\"judged\",\"rawText\":\"{\\\"score\\\":6.0,\\\"critique\\\":\\\"ok\\\"}\","#,
+        r#"\"score\":6.0,\"critique\":\"ok\",\"finishReason\":\"stop\",\"usage\":{\"inputTokens\":1,\"outputTokens\":1}}"#,
+    );
+    let svg = "<svg xmlns=\\\"http://www.w3.org/2000/svg\\\"/>";
+    let body = format!(
+        "#!/bin/sh\ninput=$(cat)\ncase \"$input\" in\n  *'\"task\":\"judge\"'*)\n    echo start >> '{}'\n    while [ ! -f '{}' ]; do sleep 0.02; done\n    echo '{judged}' ;;\n  *)\n    echo '{{\"kind\":\"succeeded\",\"rawText\":\"{svg}\",\"svg\":\"{svg}\",\"finishReason\":\"stop\",\"usage\":{{\"inputTokens\":1,\"outputTokens\":1}}}}' ;;\nesac\n",
+        started.display(),
+        release.display(),
+    );
+    let mut file = std::fs::File::create(&script).unwrap();
+    file.write_all(body.as_bytes()).unwrap();
+    let mut perms = std::fs::metadata(&script).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&script, perms).unwrap();
+
+    let runner = Arc::new(Runner::new(WorkerSpec::Override {
+        program: script.to_str().unwrap().to_owned(),
+    }));
+    let first = runner.generate(&store, &profile_id, "first").unwrap();
+    let second = runner.generate(&store, &profile_id, "second").unwrap();
+    store.save_run(&first).unwrap();
+    store.save_run(&second).unwrap();
+
+    let spawn_judge = |run_id: Uuid| {
+        let r = Arc::clone(&runner);
+        let s = Arc::clone(&store);
+        std::thread::spawn(move || r.judge(&s, &run_id, &profile_id))
+    };
+    let handle1 = spawn_judge(first.meta.id);
+    let handle2 = spawn_judge(second.meta.id);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        let count = std::fs::read_to_string(&started)
+            .map(|text| text.lines().count())
+            .unwrap_or(0);
+        if count >= 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::fs::write(&release, b"go").unwrap();
+    let first_result = handle1.join().unwrap();
+    let second_result = handle2.join().unwrap();
+    assert!(first_result.is_ok(), "{first_result:?}");
+    assert!(second_result.is_ok(), "{second_result:?}");
+}
+
 #[test]
 fn judge_scores_a_run_with_frozen_identity() {
     let (_dir, store, runner, profile_id) = setup();
@@ -99,13 +159,12 @@ fn judge_scores_a_run_with_frozen_identity() {
     let score = runner.judge(&store, &record.meta.id, &profile_id).unwrap();
     assert_eq!(score.status, "succeeded");
     assert!(score.self_judge);
-    let dimensions = score.dimensions.unwrap();
-    assert_eq!(dimensions.technical_quality, 9);
-    assert!((score.overall.unwrap() - 7.5).abs() < f64::EPSILON);
+    assert!(score.dimensions.is_none());
+    assert!((score.overall.unwrap() - 6.5).abs() < f64::EPSILON);
     let scores = store.get_scores(&record.meta.id).unwrap();
     assert_eq!(scores.len(), 1);
     assert_eq!(scores[0].judge_model_id, "fake-model");
-    assert_eq!(scores[0].judge_prompt_version, "judge-v1");
+    assert_eq!(scores[0].judge_prompt_version, "judge-v2-strict");
 }
 
 #[test]

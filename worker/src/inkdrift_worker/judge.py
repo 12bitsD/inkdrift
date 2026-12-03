@@ -1,13 +1,8 @@
 import json
+import math
 import re
 from typing import Any
 
-DIMENSION_KEYS = (
-    "composition",
-    "expressiveness",
-    "technicalQuality",
-    "promptAdherence",
-)
 JSON_BLOCK_PATTERN = re.compile(r"```(?:json)?\s*([\s\S]*?)```")
 
 
@@ -28,13 +23,13 @@ def parse_judge_scores(raw_text: str) -> dict[str, Any]:
     value = json.loads(_extract_json(raw_text))
     if not isinstance(value, dict):
         raise ValueError("judge response is not an object")
-    dimensions: dict[str, int] = {}
-    for key in DIMENSION_KEYS:
-        score = value.get(key)
-        if type(score) is not int or not 0 <= score <= 10:
-            raise ValueError(f"invalid judge score for {key}")
-        dimensions[key] = score
+    raw_score = value.get("score")
+    if isinstance(raw_score, bool) or not isinstance(raw_score, (int, float)):
+        raise ValueError("invalid judge score")
+    score = float(raw_score)
+    if not math.isfinite(score) or not 0.0 <= score <= 10.0:
+        raise ValueError("judge score out of range")
     critique = value.get("critique")
     if not isinstance(critique, str) or not critique.strip():
         raise ValueError("missing critique")
-    return {**dimensions, "critique": critique.strip()}
+    return {"score": round(score, 1), "critique": critique.strip()}

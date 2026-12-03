@@ -7,6 +7,7 @@ import type {
   ProviderType,
   ReasoningEffort,
 } from '../../shared/types'
+import { errorMessage } from '../../shared/errors'
 import { Icon } from './Icon'
 
 const PROVIDER_DEFAULTS: Record<
@@ -619,7 +620,7 @@ export function SettingsDialog({ open, profiles, onClose, onSave, onDelete }: {
         forkFromId: undefined,
       }))
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not save profile')
+      setError(errorMessage(cause, 'Could not save profile'))
     } finally {
       setBusy(false)
     }
@@ -639,7 +640,7 @@ export function SettingsDialog({ open, profiles, onClose, onSave, onDelete }: {
       await onDelete(draft.id)
       selectProfile()
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not delete profile')
+      setError(errorMessage(cause, 'Could not delete profile'))
     } finally {
       setBusy(false)
     }

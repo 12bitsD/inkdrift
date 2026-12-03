@@ -1,19 +1,60 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import type { JudgeScore, RunRecord } from '../../shared/types'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  defaultCompareProfiles,
+  type CompareProfileIds,
+} from '../../shared/compare'
+import type { JudgeScore, ModelProfile, RunRecord } from '../../shared/types'
 import type { PlaybackCommand } from '../components/SvgPlayer'
 
 export type CompareSide = 'left' | 'right'
-type CompareIds = Record<CompareSide, string>
 type CompareRecords = Record<CompareSide, RunRecord | null>
 type CompareScores = Record<CompareSide, JudgeScore[]>
 
-// The compare lab: selected run pair, their records and scores, playback
-// sync, and the per-side playback command channel.
-export function useCompareLab() {
-  const [compareIds, setCompareIds] = useState<CompareIds>({
+type CompareLabInput = {
+  profiles: ModelProfile[]
+  activeProfileId: string | null
+  prompt: string
+  baselineRevision: number
+}
+
+async function loadBaselineSide(
+  profileId: string,
+  prompt: string,
+): Promise<{ record: RunRecord | null; scores: JudgeScore[] }> {
+  if (!profileId || !prompt.trim()) {
+    return { record: null, scores: [] }
+  }
+  const record = await window.inkdrift
+    .getBaseline(profileId, prompt.trim())
+    .catch(() => null)
+  if (!record) {
+    return { record: null, scores: [] }
+  }
+  const scores = await window.inkdrift
+    .getScores(record.id)
+    .catch(() => [] as JudgeScore[])
+  return { record, scores }
+}
+
+// Compare Lab pairs each model's saved baseline for the current brief.
+export function useCompareLab({
+  profiles,
+  activeProfileId,
+  prompt,
+  baselineRevision,
+}: CompareLabInput) {
+  const [selection, setSelection] = useState<CompareProfileIds>({
     left: '',
     right: '',
   })
+  const compareProfileIds = useMemo<CompareProfileIds>(() => {
+    const defaults = defaultCompareProfiles(profiles, activeProfileId)
+    const valid = (id: string) => profiles.some(p => p.id === id)
+    return {
+      left: valid(selection.left) ? selection.left : defaults.left,
+      right: valid(selection.right) ? selection.right : defaults.right,
+    }
+  }, [profiles, activeProfileId, selection])
   const [compareRecords, setCompareRecords] = useState<CompareRecords>({
     left: null,
     right: null,
@@ -24,25 +65,13 @@ export function useCompareLab() {
   })
   const [syncPlayback, setSyncPlayback] = useState(true)
   const [leftCommand, setLeftCommand] = useState<PlaybackCommand | null>(null)
-  const [rightCommand, setRightCommand] = useState<PlaybackCommand | null>(
-    null,
-  )
+  const [rightCommand, setRightCommand] = useState<PlaybackCommand | null>(null)
 
   useEffect(() => {
     let mounted = true
-    const loadSide = async (runId: string) => {
-      if (!runId) {
-        return { record: null, scores: [] as JudgeScore[] }
-      }
-      const [record, scores] = await Promise.all([
-        window.inkdrift.getRun(runId).catch(() => null),
-        window.inkdrift.getScores(runId).catch(() => [] as JudgeScore[]),
-      ])
-      return { record, scores }
-    }
     void Promise.all([
-      loadSide(compareIds.left),
-      loadSide(compareIds.right),
+      loadBaselineSide(compareProfileIds.left, prompt),
+      loadBaselineSide(compareProfileIds.right, prompt),
     ]).then(([left, right]) => {
       if (mounted) {
         setCompareRecords({ left: left.record, right: right.record })
@@ -52,11 +81,11 @@ export function useCompareLab() {
     return () => {
       mounted = false
     }
-  }, [compareIds])
+  }, [compareProfileIds, prompt, baselineRevision])
 
-  const selectCompareRun = useCallback(
-    (side: CompareSide, runId: string) => {
-      setCompareIds(previous => ({ ...previous, [side]: runId }))
+  const selectCompareProfile = useCallback(
+    (side: CompareSide, profileId: string) => {
+      setSelection(previous => ({ ...previous, [side]: profileId }))
     },
     [],
   )
@@ -77,14 +106,14 @@ export function useCompareLab() {
   )
 
   return {
-    compareIds,
+    compareProfileIds,
     compareRecords,
     compareScores,
     syncPlayback,
     setSyncPlayback,
     leftCommand,
     rightCommand,
-    selectCompareRun,
+    selectCompareProfile,
     issuePlayback,
   }
 }

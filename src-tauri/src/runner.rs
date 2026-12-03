@@ -70,10 +70,10 @@ impl Runner {
             Some(id) => {
                 let key = id.to_string();
                 active.contains_key(&key)
-                    || active.contains_key(&format!("judge:{key}"))
-                    || active
-                        .keys()
-                        .any(|k| k.starts_with(&format!("episode:{key}:")))
+                    || active.keys().any(|k| {
+                        k.starts_with(&format!("judge:{key}:"))
+                            || k.starts_with(&format!("episode:{key}:"))
+                    })
             }
         }
     }
@@ -106,26 +106,27 @@ impl Runner {
 
     pub fn cancel(&self, profile_id: Option<&Uuid>) {
         let keys: Vec<String> = match profile_id {
-            Some(id) => vec![id.to_string(), format!("judge:{id}")],
+            Some(id) => {
+                let judge_prefix = format!("judge:{id}:");
+                let episode_prefix = format!("episode:{id}:");
+                let mut keys = vec![id.to_string()];
+                let mut scoped: Vec<String> = self
+                    .active
+                    .lock()
+                    .unwrap()
+                    .keys()
+                    .filter(|key| {
+                        key.starts_with(&judge_prefix)
+                            || key.starts_with(&episode_prefix)
+                    })
+                    .cloned()
+                    .collect();
+                keys.append(&mut scoped);
+                keys
+            }
             None => self.active.lock().unwrap().keys().cloned().collect(),
         };
         for key in keys {
-            self.cancel_key(&key);
-        }
-        if profile_id.is_none() {
-            return;
-        }
-        // Episodes for the same profile share the episode:<profile>: prefix.
-        let prefix = format!("episode:{}:", profile_id.unwrap());
-        let episode_keys: Vec<String> = self
-            .active
-            .lock()
-            .unwrap()
-            .keys()
-            .filter(|key| key.starts_with(&prefix))
-            .cloned()
-            .collect();
-        for key in episode_keys {
             self.cancel_key(&key);
         }
     }
@@ -305,7 +306,7 @@ impl Runner {
         run_id: &Uuid,
         judge_profile_id: &Uuid,
     ) -> Result<JudgeScore, String> {
-        let key = format!("judge:{judge_profile_id}");
+        let key = format!("judge:{judge_profile_id}:{run_id}");
         let run = Arc::new(ActiveRun::new());
         if !self.insert_active(key.clone(), run.clone()) {
             return Err(

@@ -12,16 +12,12 @@ fn main() {
     let request: serde_json::Value = serde_json::from_str(&input).unwrap();
     let task = request.get("task").and_then(|t| t.as_str()).unwrap_or("");
     let response = if task == "judge" {
+        let raw = "{\"score\":6.5,\"critique\":\"flat lighting\"}";
         serde_json::json!({
             "kind": "judged",
-            "rawText": "{\"composition\":8,\"expressiveness\":7,\"technicalQuality\":9,\"promptAdherence\":6,\"critique\":\"solid work\"}",
-            "dimensions": {
-                "composition": 8,
-                "expressiveness": 7,
-                "technicalQuality": 9,
-                "promptAdherence": 6
-            },
-            "critique": "solid work",
+            "rawText": raw,
+            "score": 6.5,
+            "critique": "flat lighting and stiff pose",
             "finishReason": "stop",
             "usage": {"inputTokens": 5, "outputTokens": 7}
         })

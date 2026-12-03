@@ -1,4 +1,4 @@
-use crate::models::{JudgeDimensions, JudgeScore};
+use crate::models::JudgeScore;
 use crate::runner::{ActiveRun, WorkerSpec};
 use crate::store::{now_iso, Store};
 use crate::worker::execute;
@@ -8,7 +8,7 @@ use uuid::Uuid;
 // Judge calls: prompt assembly, score parsing, and persistence through the
 // caller. A cancelled judge persists nothing.
 
-const JUDGE_PROMPT_VERSION: &str = "judge-v1";
+const JUDGE_PROMPT_VERSION: &str = "judge-v2-strict";
 pub(crate) fn run_judge(
     spec: &WorkerSpec,
     store: &Store,
@@ -50,10 +50,10 @@ pub(crate) fn run_judge(
     let score = match outcome {
         Ok(success) => {
             match success.judged.or_else(|| parse_judged(&success.raw_text)) {
-                Some((dimensions, critique)) => JudgeScore {
+                Some((score, critique)) => JudgeScore {
                     status: "succeeded".to_owned(),
-                    overall: Some(overall_score(&dimensions)),
-                    dimensions: Some(dimensions),
+                    overall: Some(score),
+                    dimensions: None,
                     critique: Some(critique),
                     raw_response: success.raw_text,
                     ..base
@@ -85,37 +85,38 @@ pub(crate) fn run_judge(
 }
 
 // The worker already validated the judge JSON; this re-check is the IPC
-// boundary and mirrors the strict schema.
-fn parse_judged(raw: &str) -> Option<(JudgeDimensions, String)> {
+// boundary and mirrors the strict single-score schema.
+fn parse_judged(raw: &str) -> Option<(f64, String)> {
     let value: serde_json::Value = serde_json::from_str(raw).ok()?;
-    let dimensions = JudgeDimensions {
-        composition: judge_int(&value, "composition")?,
-        expressiveness: judge_int(&value, "expressiveness")?,
-        technical_quality: judge_int(&value, "technicalQuality")?,
-        prompt_adherence: judge_int(&value, "promptAdherence")?,
+    let score = match value.get("score") {
+        Some(raw_score) => judge_number(raw_score)?,
+        None => legacy_dimension_mean(&value)?,
     };
     let critique = value.get("critique")?.as_str()?.trim();
     if critique.is_empty() {
         return None;
     }
-    Some((dimensions, critique.to_owned()))
+    Some((score, critique.to_owned()))
 }
 
-fn judge_int(value: &serde_json::Value, key: &str) -> Option<i32> {
-    let score = value.get(key)?.as_i64()?;
-    if (0..=10).contains(&score) {
-        Some(score as i32)
-    } else {
-        None
-    }
+fn judge_number(raw: &serde_json::Value) -> Option<f64> {
+    let score = raw.as_f64()?;
+    (score.is_finite() && (0.0..=10.0).contains(&score)).then_some(score)
 }
 
-fn overall_score(dimensions: &JudgeDimensions) -> f64 {
-    let sum = dimensions.composition
-        + dimensions.expressiveness
-        + dimensions.technical_quality
-        + dimensions.prompt_adherence;
-    ((sum as f64 / 4.0) * 10.0).round() / 10.0
+fn legacy_dimension_mean(value: &serde_json::Value) -> Option<f64> {
+    let sum: f64 = [
+        "composition",
+        "expressiveness",
+        "technicalQuality",
+        "promptAdherence",
+    ]
+    .iter()
+    .map(|key| judge_number(value.get(key)?))
+    .collect::<Option<Vec<_>>>()?
+    .into_iter()
+    .sum();
+    Some(((sum / 4.0) * 10.0).round() / 10.0)
 }
 
 #[cfg(test)]
@@ -123,14 +124,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn overall_score_is_dimension_mean() {
-        let dimensions = JudgeDimensions {
-            composition: 8,
-            expressiveness: 7,
-            technical_quality: 9,
-            prompt_adherence: 6,
-        };
-        assert!((overall_score(&dimensions) - 7.5).abs() < f64::EPSILON);
+    fn judge_prompt_is_strict_single_score_v2() {
+        assert_eq!(JUDGE_PROMPT_VERSION, "judge-v2-strict");
+        let prompt = crate::worker::JUDGE_SYSTEM_PROMPT;
+        assert!(prompt.contains("\"score\""));
+        assert!(prompt.contains("3.0"));
+        assert!(prompt.contains("6.5"));
+        assert!(prompt.contains("9.0"));
     }
     #[cfg(unix)]
     #[test]
@@ -181,11 +181,12 @@ mod tests {
     }
     #[test]
     fn judged_payload_must_be_strict() {
-        let raw = r#"{"composition":8,"expressiveness":7,"technicalQuality":9,"promptAdherence":6,"critique":"ok"}"#;
-        let (dimensions, critique) = parse_judged(raw).unwrap();
-        assert_eq!(dimensions.composition, 8);
-        assert_eq!(critique, "ok");
-        assert!(parse_judged(r#"{"composition":11,"expressiveness":7,"technicalQuality":9,"promptAdherence":6,"critique":"x"}"#).is_none());
-        assert!(parse_judged(r#"{"composition":8}"#).is_none());
+        let raw = r#"{"score":6.5,"critique":"stiff pose"}"#;
+        let (score, critique) = parse_judged(raw).unwrap();
+        assert!((score - 6.5).abs() < f64::EPSILON);
+        assert_eq!(critique, "stiff pose");
+        assert!(parse_judged(r#"{"score":10.5,"critique":"x"}"#).is_none());
+        assert!(parse_judged(r#"{"score":-1,"critique":"x"}"#).is_none());
+        assert!(parse_judged(r#"{"score":6.5}"#).is_none());
     }
 }

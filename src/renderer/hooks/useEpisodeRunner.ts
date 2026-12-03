@@ -9,6 +9,7 @@ import type {
   ModelProfile,
   RunMetadata,
 } from '../../shared/types'
+import { errorMessage } from '../../shared/errors'
 
 type EpisodeRunner = {
   refreshRuns: (runs: RunMetadata[]) => void
@@ -81,7 +82,7 @@ export function useEpisodeRunner({
           `Episode ${episodeStatusLabel(episode.status)}: ${String(episode.roundRunIds.length)} of ${String(episode.maxRounds)} rounds kept.`,
         )
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : 'Episode failed')
+        setError(errorMessage(cause, 'Episode failed'))
       } finally {
         setEpisodeBusy(false)
       }

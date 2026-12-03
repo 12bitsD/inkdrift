@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
 import type { ModelProfile, RunRecord } from '../../shared/types'
+import { errorMessage } from '../../shared/errors'
 import type { ActiveGeneration } from '../types'
 
 type GenerationContext = {
@@ -141,7 +142,7 @@ export function useGeneration({
         showGeneration(null)
       }
       setError(
-        `${generation.profileName}: ${cause instanceof Error ? cause.message : 'Generation failed'}`,
+        `${generation.profileName}: ${errorMessage(cause, 'Generation failed')}`,
       )
     } finally {
       generationGuard.current.delete(generation.profileId)

@@ -8,10 +8,7 @@ from inkdrift_worker.generation import generate_svg, judge_svg
 SVG_TEXT = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="5" height="5"/></svg>'
 )
-JUDGE_TEXT = (
-    '{"composition": 7, "expressiveness": 8, "technicalQuality": 6,'
-    ' "promptAdherence": 9, "critique": "Solid."}'
-)
+JUDGE_TEXT = '{"score": 6.5, "critique": "Solid silhouette, but flat lighting."}'
 
 
 class FakeProvider:
@@ -88,9 +85,9 @@ class JudgeSvgTest(unittest.TestCase):
         provider = FakeProvider([ok(JUDGE_TEXT)])
         result = asyncio.run(judge_svg(request(task="judge"), provider))
         self.assertEqual(result["kind"], "judged")
-        self.assertEqual(result["dimensions"]["composition"], 7)
-        self.assertEqual(result["dimensions"]["promptAdherence"], 9)
-        self.assertEqual(result["critique"], "Solid.")
+        self.assertEqual(result["score"], 6.5)
+        self.assertNotIn("dimensions", result)
+        self.assertIn("flat lighting", result["critique"])
         self.assertEqual(len(provider.requests), 1)
 
     def test_bad_json_fails_instead_of_defaulting_scores(self):
@@ -98,7 +95,7 @@ class JudgeSvgTest(unittest.TestCase):
         result = asyncio.run(judge_svg(request(task="judge"), provider))
         self.assertEqual(result["kind"], "failed")
         self.assertEqual(result["code"], "invalid-json")
-        self.assertNotIn("dimensions", result)
+        self.assertNotIn("score", result)
         self.assertEqual(result["rawText"], "surely not json")
 
 

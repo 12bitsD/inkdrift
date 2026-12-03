@@ -187,15 +187,7 @@ async def judge_svg(
     return {
         "kind": "judged",
         "rawText": raw_text,
-        "dimensions": {
-            key: verdict[key]
-            for key in (
-                "composition",
-                "expressiveness",
-                "technicalQuality",
-                "promptAdherence",
-            )
-        },
+        "score": verdict["score"],
         "critique": verdict["critique"],
         "finishReason": response_finish_reason(response),
         "usage": usage(response),

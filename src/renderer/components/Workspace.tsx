@@ -1,4 +1,8 @@
-import { DEFAULT_EPISODE_PROMPT, DEFAULT_PROMPT } from '../../shared/types'
+import {
+  episodeReadiness,
+  modeCopy,
+  type GenerationMode,
+} from '../../shared/mode'
 import type {
   Episode,
   EpisodeProgressEvent,
@@ -17,6 +21,7 @@ import { RunPanel } from './RunPanel'
 import type { PlaybackCommand } from './SvgPlayer'
 
 type WorkspaceProps = {
+  mode: GenerationMode
   prompt: string
   deleting: boolean
   error: string
@@ -29,7 +34,6 @@ type WorkspaceProps = {
   pendingDelete: string | null
   inert: boolean
   profiles: ModelProfile[]
-  runs: RunMetadata[]
   episodes: Episode[]
   episodeBusy: boolean
   rounds: number
@@ -37,13 +41,14 @@ type WorkspaceProps = {
   episodeProgress: EpisodeProgressEvent | null
   judgeProfileId: string | null
   scores: JudgeScore[]
-  judging: boolean
-  compareIds: { left: string; right: string }
+  judgingIds: string[]
+  compareProfileIds: { left: string; right: string }
   compareRecords: { left: RunRecord | null; right: RunRecord | null }
   compareScores: { left: JudgeScore[]; right: JudgeScore[] }
   syncPlayback: boolean
   leftCommand: PlaybackCommand | null
   rightCommand: PlaybackCommand | null
+  onModeChange: (mode: GenerationMode) => void
   onPromptChange: (value: string) => void
   onPersistPrompt: () => void
   onDismissMessage: () => void
@@ -57,6 +62,7 @@ type WorkspaceProps = {
   onCancelEpisode: () => void
   onJudgeProfileChange: (profileId: string | null) => void
   onScore: () => void
+  onScoreAll: () => void
   onCompareSelect: (side: 'left' | 'right', runId: string) => void
   onSyncChange: (value: boolean) => void
   onPlaybackCommand: (
@@ -66,27 +72,58 @@ type WorkspaceProps = {
   onSelectEpisodeRound: (runId: string) => void
 }
 
-function PromptStrip({ prompt, deleting, onPromptChange, onPersistPrompt }: {
+function ModeSwitch({ mode, onModeChange }: {
+  mode: GenerationMode
+  onModeChange: (mode: GenerationMode) => void
+}) {
+  return (
+    <div className="mode-switch" role="group" aria-label="Generation mode">
+      {(['oneshot', 'episode'] as const).map(option => (
+        <button
+          key={option}
+          type="button"
+          className={option === mode ? 'active' : ''}
+          aria-pressed={option === mode}
+          onClick={() => onModeChange(option)}
+        >
+          {option === 'oneshot' ? 'One-shot' : 'Episode'}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function PromptStrip({
+  mode,
+  prompt,
+  deleting,
+  onModeChange,
+  onPromptChange,
+  onPersistPrompt,
+}: {
+  mode: GenerationMode
   prompt: string
   deleting: boolean
+  onModeChange: (mode: GenerationMode) => void
   onPromptChange: (value: string) => void
   onPersistPrompt: () => void
 }) {
+  const copy = modeCopy(mode)
   return (
     <section className="prompt-strip" aria-labelledby="prompt-heading">
       <div className="prompt-number">01</div>
       <div className="prompt-content">
         <div className="prompt-heading">
           <div>
-            <h2 id="prompt-heading">The brief</h2>
-            <p>One prompt. Single frames or long self-refining episodes.</p>
+            <h2 id="prompt-heading">{copy.briefHeading}</h2>
+            <p>{copy.briefDescription}</p>
           </div>
-          <span
-            className="prompt-shortcut"
-            aria-label="Generate with Control or Command plus Enter"
-          >
-            <kbd>Ctrl / Cmd</kbd><kbd>Enter</kbd>
-          </span>
+          <div className="prompt-tools">
+            <ModeSwitch mode={mode} onModeChange={onModeChange} />
+            <span className="prompt-shortcut" aria-label={copy.shortcutLabel}>
+              <kbd>Ctrl / Cmd</kbd><kbd>Enter</kbd>
+            </span>
+          </div>
         </div>
         <label className="visually-hidden" htmlFor="svg-prompt">
           SVG generation prompt
@@ -105,8 +142,9 @@ function PromptStrip({ prompt, deleting, onPromptChange, onPersistPrompt }: {
       <button
         className="icon-button prompt-reset"
         type="button"
-        aria-label="Reset to the Charmander prompt"
-        onClick={() => onPromptChange(DEFAULT_PROMPT)}
+        aria-label={copy.resetLabel}
+        title={copy.resetLabel}
+        onClick={() => onPromptChange(copy.starterPrompt)}
         disabled={deleting}
       >
         <Icon name="refresh" />
@@ -199,6 +237,7 @@ function CurrentActions({ current, baseline, deleting, onSetBaseline }: {
 }
 
 export function Workspace({
+  mode,
   prompt,
   deleting,
   error,
@@ -211,7 +250,6 @@ export function Workspace({
   pendingDelete,
   inert,
   profiles,
-  runs,
   episodes,
   episodeBusy,
   rounds,
@@ -219,13 +257,14 @@ export function Workspace({
   episodeProgress,
   judgeProfileId,
   scores,
-  judging,
-  compareIds,
+  judgingIds,
+  compareProfileIds,
   compareRecords,
   compareScores,
   syncPlayback,
   leftCommand,
   rightCommand,
+  onModeChange,
   onPromptChange,
   onPersistPrompt,
   onDismissMessage,
@@ -239,38 +278,52 @@ export function Workspace({
   onCancelEpisode,
   onJudgeProfileChange,
   onScore,
+  onScoreAll,
   onCompareSelect,
   onSyncChange,
   onPlaybackCommand,
   onSelectEpisodeRound,
 }: WorkspaceProps) {
+  const copy = modeCopy(mode)
   const currentEmptyTitle = activeProfile
-    ? 'Your next SVG lands here'
+    ? copy.emptyTitle
     : 'Choose a model to begin'
   const currentEmptyDescription = activeProfile
-    ? 'Generate once, or run an episode and watch the frames refine themselves.'
+    ? copy.emptyDescription
     : 'Open settings to add an OpenAI-compatible or Anthropic model profile.'
+  const runningCount = Number(deleting)
+    + Number(Boolean(pendingGeneration))
+    + Number(episodeBusy)
+  const canRunEpisode = episodeReadiness({
+    profile: activeProfile,
+    brief: prompt,
+    runningCount,
+  }).state === 'ready'
   return (
     <main className="workspace" id="workspace" inert={inert}>
       <PromptStrip
+        mode={mode}
         prompt={prompt}
         deleting={deleting}
+        onModeChange={onModeChange}
         onPromptChange={onPromptChange}
         onPersistPrompt={onPersistPrompt}
       />
-      <EpisodeBar
-        rounds={rounds}
-        animate={episodeAnimate}
-        busy={episodeBusy}
-        canRun={Boolean(activeProfile && prompt.trim()) && !deleting}
-        activeModelId={activeProfile?.modelId ?? ''}
-        progress={episodeProgress}
-        onRoundsChange={onRoundsChange}
-        onAnimateChange={onAnimateChange}
-        onLoadStarter={() => onPromptChange(DEFAULT_EPISODE_PROMPT)}
-        onRun={onRunEpisode}
-        onCancel={onCancelEpisode}
-      />
+      {mode === 'episode' && (
+        <EpisodeBar
+          rounds={rounds}
+          animate={episodeAnimate}
+          busy={episodeBusy}
+          canRun={canRunEpisode}
+          activeModelId={activeProfile?.modelId ?? ''}
+          progress={episodeProgress}
+          onRoundsChange={onRoundsChange}
+          onAnimateChange={onAnimateChange}
+          onLoadStarter={() => onPromptChange(copy.starterPrompt)}
+          onRun={onRunEpisode}
+          onCancel={onCancelEpisode}
+        />
+      )}
       <AppMessage error={error} notice={notice} onDismiss={onDismissMessage} />
       <div className="comparison-heading">
         <div className="comparison-title">
@@ -319,15 +372,21 @@ export function Workspace({
         profiles={profiles}
         judgeProfileId={judgeProfileId}
         scores={scores}
-        busy={judging}
+        judgingIds={judgingIds}
         onJudgeProfileChange={onJudgeProfileChange}
         onScore={onScore}
+        onScoreAll={onScoreAll}
       />
+      {mode === 'episode' && (
+        <EpisodeList
+          episodes={episodes}
+          activeEpisodeId={episodeProgress?.episodeId ?? null}
+          onSelectRound={onSelectEpisodeRound}
+        />
+      )}
       <CompareLab
-        runs={runs}
-        episodes={episodes}
-        leftId={compareIds.left}
-        rightId={compareIds.right}
+        profiles={profiles}
+        compareProfileIds={compareProfileIds}
         left={compareRecords.left}
         right={compareRecords.right}
         leftScores={compareScores.left}
@@ -338,11 +397,6 @@ export function Workspace({
         onSelect={onCompareSelect}
         onSyncChange={onSyncChange}
         onCommand={onPlaybackCommand}
-      />
-      <EpisodeList
-        episodes={episodes}
-        activeEpisodeId={episodeProgress?.episodeId ?? null}
-        onSelectRound={onSelectEpisodeRound}
       />
       <footer className="workspace-footer">
         <span>FRAMES</span><span>EPISODES</span><span>JUDGED FAIRLY</span>

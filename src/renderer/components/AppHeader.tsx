@@ -1,10 +1,14 @@
+import { modeCopy, type GenerationMode } from '../../shared/mode'
 import type { ActiveGeneration } from '../types'
 import { Icon } from './Icon'
 
 type AppHeaderProps = {
+  mode: GenerationMode
   activeRunCount: number
   cancelableGeneration?: ActiveGeneration
   canGenerate: boolean
+  canRunEpisode: boolean
+  episodeBusy: boolean
   deleting: boolean
   historyOpen: boolean
   inert: boolean
@@ -12,7 +16,9 @@ type AppHeaderProps = {
   onOpenHistory: () => void
   onOpenSettings: () => void
   onGenerate: () => void
+  onRunEpisode: () => void
   onCancel: (profileId: string) => void
+  onCancelEpisode: () => void
 }
 
 function Brand() {
@@ -55,10 +61,81 @@ function RunSummary({ count }: { count: number }) {
   )
 }
 
+function PrimaryAction({
+  mode,
+  cancelableGeneration,
+  canGenerate,
+  canRunEpisode,
+  episodeBusy,
+  deleting,
+  onGenerate,
+  onRunEpisode,
+  onCancel,
+  onCancelEpisode,
+}: Pick<
+  AppHeaderProps,
+  | 'mode'
+  | 'cancelableGeneration'
+  | 'canGenerate'
+  | 'canRunEpisode'
+  | 'episodeBusy'
+  | 'deleting'
+  | 'onGenerate'
+  | 'onRunEpisode'
+  | 'onCancel'
+  | 'onCancelEpisode'
+>) {
+  const copy = modeCopy(mode)
+  if (mode === 'episode') {
+    const title = episodeBusy
+      ? 'Cancel the running episode'
+      : 'Run episode (Ctrl/Cmd+Enter)'
+    return (
+      <button
+        className="button primary generate-button"
+        type="button"
+        title={title}
+        disabled={!episodeBusy && (!canRunEpisode || deleting)}
+        onClick={episodeBusy ? onCancelEpisode : onRunEpisode}
+      >
+        <Icon name={episodeBusy ? 'cancel' : 'generate'} />
+        {episodeBusy ? copy.runningLabel : copy.runLabel}
+      </button>
+    )
+  }
+  if (cancelableGeneration) {
+    return (
+      <button
+        className="button primary generate-button"
+        type="button"
+        title={`Cancel ${cancelableGeneration.profileName}`}
+        disabled={deleting}
+        onClick={() => onCancel(cancelableGeneration.profileId)}
+      >
+        <Icon name="cancel" /> {copy.runningLabel}
+      </button>
+    )
+  }
+  return (
+    <button
+      className="button primary generate-button"
+      type="button"
+      title="Generate (Ctrl/Cmd+Enter)"
+      disabled={!canGenerate || deleting}
+      onClick={onGenerate}
+    >
+      <Icon name="generate" /> {copy.runLabel}
+    </button>
+  )
+}
+
 export function AppHeader({
+  mode,
   activeRunCount,
   cancelableGeneration,
   canGenerate,
+  canRunEpisode,
+  episodeBusy,
   deleting,
   historyOpen,
   inert,
@@ -66,7 +143,9 @@ export function AppHeader({
   onOpenHistory,
   onOpenSettings,
   onGenerate,
+  onRunEpisode,
   onCancel,
+  onCancelEpisode,
 }: AppHeaderProps) {
   return (
     <header className="app-header" inert={inert}>
@@ -93,27 +172,18 @@ export function AppHeader({
         >
           <Icon name="settings" size={20} />
         </button>
-        {cancelableGeneration ? (
-          <button
-            className="button primary generate-button"
-            type="button"
-            title={`Cancel ${cancelableGeneration.profileName}`}
-            disabled={deleting}
-            onClick={() => onCancel(cancelableGeneration.profileId)}
-          >
-            <Icon name="cancel" /> Cancel
-          </button>
-        ) : (
-          <button
-            className="button primary generate-button"
-            type="button"
-            title="Generate (Ctrl/Cmd+Enter)"
-            disabled={!canGenerate || deleting}
-            onClick={onGenerate}
-          >
-            <Icon name="generate" /> Generate
-          </button>
-        )}
+        <PrimaryAction
+          mode={mode}
+          cancelableGeneration={cancelableGeneration}
+          canGenerate={canGenerate}
+          canRunEpisode={canRunEpisode}
+          episodeBusy={episodeBusy}
+          deleting={deleting}
+          onGenerate={onGenerate}
+          onRunEpisode={onRunEpisode}
+          onCancel={onCancel}
+          onCancelEpisode={onCancelEpisode}
+        />
       </div>
     </header>
   )

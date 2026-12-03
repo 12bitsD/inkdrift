@@ -402,7 +402,13 @@
 }
 
 @layer components {
-  .episode-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 10px 0; border-block-end: 1px solid var(--line); }
+  .prompt-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; }
+  .mode-switch { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--line); background: var(--surface); }
+  .mode-switch button { min-block-size: 28px; padding: 4px 12px; border: 1px solid transparent; background: transparent; color: var(--muted); font-family: var(--font-mono); font-size: 10px; letter-spacing: .06em; text-transform: uppercase; transition: background .16s var(--ease), color .16s var(--ease); }
+  .mode-switch button:hover:not(.active) { color: var(--ink); background: var(--paper-deep); }
+  .mode-switch button.active { border-color: var(--ink); background: var(--ink); color: var(--paper); }
+
+  .episode-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-block-end: 18px; padding: 12px 0; border-block-end: 1px solid var(--line); }
   .episode-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
   .episode-controls label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-soft); }
   .episode-controls input[type="number"] { inline-size: 64px; padding: 6px 8px; border: 1px solid var(--line-strong); background: var(--surface); }
@@ -418,6 +424,8 @@
   .score-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
   .score-card { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--line); background: var(--surface); font-size: 12px; }
   .score-card.failed { border-color: #c66; }
+  .score-card.pending { border-style: dashed; color: var(--muted); }
+  .score-pending { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 11px; }
   .score-card time { color: var(--faint); font-size: 10px; }
   .score-overall { font-family: var(--font-display); font-size: 28px; }
   .score-dims { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; margin: 0; }

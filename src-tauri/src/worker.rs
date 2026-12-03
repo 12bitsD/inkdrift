@@ -1,6 +1,4 @@
-use crate::models::{
-    JudgeDimensions, ModelProfile, RunMetadata, RunRecord, TokenUsage,
-};
+use crate::models::{ModelProfile, RunMetadata, RunRecord, TokenUsage};
 use crate::runner::{ActiveRun, WorkerSpec};
 use crate::store::{now_iso, prompt_hash};
 use serde::Deserialize;
@@ -23,7 +21,7 @@ use uuid::Uuid;
 
 const MAX_WORKER_OUTPUT: usize = 20 * 1024 * 1024;
 const SYSTEM_PROMPT: &str = "You are an SVG generator. Return only one self-contained SVG document. Do not include Markdown, explanations, or any other text.";
-const JUDGE_SYSTEM_PROMPT: &str = "You are an exacting SVG art judge. Given a brief and an SVG, score the work on four dimensions, each an integer 0-10: composition, expressiveness, technicalQuality, promptAdherence. Reply with only a JSON object, no Markdown fences, in exactly this shape: {\"composition\": <0-10>, \"expressiveness\": <0-10>, \"technicalQuality\": <0-10>, \"promptAdherence\": <0-10>, \"critique\": \"<one paragraph of concrete, actionable critique>\"}";
+pub(crate) const JUDGE_SYSTEM_PROMPT: &str = "You are an uncompromising senior art director and SVG engineer judging one SVG against its brief. Be strict and skeptical: most model-generated SVGs are mediocre and belong between 3.0 and 6.5. Never give high marks merely for including the requested objects or looking tidy at first glance. Calibrated scale (0.0-10.0, one decimal place): 0.0-2.9 = broken, incomplete, off-brief, or incoherent; 3.0-4.9 = crude or amateurish, obvious anatomy/perspective/proportion errors, basic default shapes, or missing brief details; 5.0-6.4 = competent but generic, readable subject with noticeable flaws in composition, depth, or polish; 6.5-7.9 = genuinely good, solid composition, appealing palette, clean geometry, only minor defects; 8.0-8.9 = excellent portfolio-grade work with strong visual hierarchy and refined detail; 9.0-10.0 = exceptional masterpiece with zero noticeable defects, almost never award 9.0 or above. Rules: (1) Inspect geometry, layering, perspective, and (if animated) mechanical alignment and loop smoothness; deduct 1-3 points for every concrete defect. (2) Never award 8.0+ to work built from basic primitives without deliberate composition and expressive detail. (3) List concrete defects first in the critique, then assign one overall score. Reply with only a JSON object, no Markdown fences, in exactly this shape: {\"score\": <0.0-10.0 number>, \"critique\": \"<2-4 sentences of concrete, strict critique>\"}";
 #[derive(Debug, Clone)]
 pub struct WorkerFailure {
     pub code: String,
@@ -39,7 +37,7 @@ pub struct WorkerSuccess {
     pub svg: Option<String>,
     pub finish_reason: Option<String>,
     pub usage: TokenUsage,
-    pub judged: Option<(JudgeDimensions, String)>,
+    pub judged: Option<(f64, String)>,
 }
 // One round = one real model call. Nothing is persisted here; the caller
 // decides what to save.
@@ -169,7 +167,7 @@ fn worker_payload(
         .api_route
         .clone()
         .unwrap_or_else(|| "auto".to_owned());
-    json!({
+    let mut payload = json!({
         "version": 1,
         "task": task,
         "runId": run_id,
@@ -183,14 +181,44 @@ fn worker_payload(
         },
         "maxOutputTokens": profile.max_output_tokens,
         "timeoutMs": profile.timeout_ms,
-        "temperature": profile.temperature,
-        "topP": profile.top_p,
-        "topK": profile.top_k,
-        "reasoningEffort": profile.reasoning_effort,
-        "anthropicThinking": profile.anthropic_thinking,
-        "thinkingBudgetTokens": profile.thinking_budget_tokens,
-        "extraBody": profile.extra_body,
-    })
+    });
+    let object = payload.as_object_mut().expect("object payload");
+    let optional = [
+        (
+            "temperature",
+            profile.temperature.map(serde_json::Value::from),
+        ),
+        ("topP", profile.top_p.map(serde_json::Value::from)),
+        ("topK", profile.top_k.map(serde_json::Value::from)),
+        (
+            "reasoningEffort",
+            profile
+                .reasoning_effort
+                .clone()
+                .map(serde_json::Value::from),
+        ),
+        (
+            "anthropicThinking",
+            profile
+                .anthropic_thinking
+                .clone()
+                .map(serde_json::Value::from),
+        ),
+        (
+            "thinkingBudgetTokens",
+            profile.thinking_budget_tokens.map(serde_json::Value::from),
+        ),
+        (
+            "extraBody",
+            profile.extra_body.clone().map(serde_json::Value::from),
+        ),
+    ];
+    for (key, value) in optional {
+        if let Some(value) = value {
+            object.insert(key.to_owned(), value);
+        }
+    }
+    payload
 }
 
 #[derive(Debug)]
@@ -366,7 +394,7 @@ enum WorkerResponse {
     },
     Judged {
         raw_text: String,
-        dimensions: JudgeDimensions,
+        score: f64,
         critique: String,
         finish_reason: Option<String>,
         usage: WorkerUsage,
@@ -400,7 +428,7 @@ fn parse_worker_response(stdout: &str) -> RunOutcome {
         }),
         Ok(WorkerResponse::Judged {
             raw_text,
-            dimensions,
+            score,
             critique,
             finish_reason,
             usage,
@@ -412,7 +440,7 @@ fn parse_worker_response(stdout: &str) -> RunOutcome {
                 input_tokens: usage.input_tokens,
                 output_tokens: usage.output_tokens,
             },
-            judged: Some((dimensions, critique)),
+            judged: Some((score, critique)),
         }),
         Ok(WorkerResponse::Failed {
             code,
@@ -491,12 +519,9 @@ mod tests {
         r#""usage":{"inputTokens":11,"outputTokens":22}}"#,
     );
     const JUDGED_SAMPLE: &str = concat!(
-        r#"{"kind":"judged","rawText":"{\"composition\": 8, "#,
-        r#"\"expressiveness\": 7, \"technicalQuality\": 9, "#,
-        r#"\"promptAdherence\": 6, \"critique\": \"solid work\"}","#,
-        r#""dimensions":{"composition":8,"expressiveness":7,"#,
-        r#""technicalQuality":9,"promptAdherence":6},"#,
-        r#""critique":"solid work","finishReason":"stop","#,
+        r#"{"kind":"judged","rawText":"{\"score\": 6.5, "#,
+        r#"\"critique\": \"flat lighting\"}","#,
+        r#""score":6.5,"critique":"flat lighting","finishReason":"stop","#,
         r#""usage":{"inputTokens":11,"outputTokens":22}}"#,
     );
     const FAILED_SAMPLE: &str = concat!(
@@ -516,10 +541,9 @@ mod tests {
     #[test]
     fn parses_real_judged_worker_stdout() {
         let success = parse_worker_response(JUDGED_SAMPLE).unwrap();
-        let (dimensions, critique) = success.judged.unwrap();
-        assert_eq!(dimensions.composition, 8);
-        assert_eq!(dimensions.technical_quality, 9);
-        assert_eq!(critique, "solid work");
+        let (score, critique) = success.judged.unwrap();
+        assert!((score - 6.5).abs() < f64::EPSILON);
+        assert_eq!(critique, "flat lighting");
     }
 
     #[test]
@@ -527,6 +551,28 @@ mod tests {
         let failure = parse_worker_response(FAILED_SAMPLE).unwrap_err();
         assert_eq!(failure.code, "invalid-input");
         assert_eq!(failure.message, "Invalid worker input");
+    }
+
+    #[test]
+    fn payload_omits_unset_optional_parameters() {
+        let payload = worker_payload(
+            &flood_profile(),
+            &Uuid::new_v4(),
+            "draw",
+            "generate",
+        );
+        let object = payload.as_object().unwrap();
+        for key in [
+            "temperature",
+            "topP",
+            "topK",
+            "reasoningEffort",
+            "anthropicThinking",
+            "thinkingBudgetTokens",
+            "extraBody",
+        ] {
+            assert!(!object.contains_key(key), "{key} must be omitted");
+        }
     }
     #[cfg(unix)]
     fn flood_profile() -> ModelProfile {

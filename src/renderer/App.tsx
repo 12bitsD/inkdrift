@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { errorMessage } from '../shared/errors'
 import { DEFAULT_PROMPT, toRunMetadata } from '../shared/types'
 import type {
   ModelProfile,
@@ -23,6 +24,7 @@ import {
 } from './hooks/useCompareLab'
 import { useEpisodeRunner } from './hooks/useEpisodeRunner'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
+import { useModeRunner } from './hooks/useModeRunner'
 
 function resolveBaseline(
   result: { key: string; record: RunRecord | null },
@@ -83,22 +85,11 @@ export function App() {
     judgeProfileId,
     setJudgeProfileId,
     scores,
-    judging,
+    judgingIds,
     scoreCurrent,
+    scoreAll,
     chooseJudgeProfile,
-  } = useJudging(current, setError)
-
-  const {
-    compareIds,
-    compareRecords,
-    compareScores,
-    syncPlayback,
-    setSyncPlayback,
-    leftCommand,
-    rightCommand,
-    selectCompareRun,
-    issuePlayback,
-  } = useCompareLab()
+  } = useJudging(current, profiles, setError)
 
   const prependRun = useCallback((record: RunRecord) => {
     setRuns(previous => [
@@ -148,7 +139,7 @@ export function App() {
       setCurrent(latest ? await window.inkdrift.getRun(latest.id) : null)
     }).catch((cause: unknown) => {
       if (mounted) {
-        setError(cause instanceof Error ? cause.message : 'Could not load local data')
+        setError(errorMessage(cause, 'Could not load local data'))
       }
     }).finally(() => {
       if (mounted) {
@@ -182,6 +173,23 @@ export function App() {
   const comparisonKey = `${comparisonProfileId ?? ''}\n${comparisonPrompt}`
   const baseline = resolveBaseline(baselineResult, comparisonKey)
   const baselineRequest = useRef(0)
+  const [baselineRevision, setBaselineRevision] = useState(0)
+  const {
+    compareProfileIds,
+    compareRecords,
+    compareScores,
+    syncPlayback,
+    setSyncPlayback,
+    leftCommand,
+    rightCommand,
+    selectCompareProfile,
+    issuePlayback,
+  } = useCompareLab({
+    profiles,
+    activeProfileId,
+    prompt: comparisonPrompt,
+    baselineRevision,
+  })
 
   useEffect(() => {
     const request = ++baselineRequest.current
@@ -254,6 +262,22 @@ export function App() {
     activeGenerations,
     activeGeneration,
   )
+  const {
+    mode,
+    setMode,
+    startEpisode,
+    canRunEpisode,
+    primaryAction,
+  } = useModeRunner({
+    activeProfile,
+    prompt,
+    episodeBusy,
+    activeGenerationCount: Object.keys(activeGenerations).length,
+    isDeleting,
+    generate,
+    runEpisode,
+    setError,
+  })
 
   const selectProfile = async (profileId: string) => {
     if (deleting) {
@@ -267,7 +291,7 @@ export function App() {
     setError('')
     await window.inkdrift.setActiveProfile(profileId)
       .catch((cause: unknown) => {
-        setError(cause instanceof Error ? cause.message : 'Could not select profile')
+        setError(errorMessage(cause, 'Could not select profile'))
       })
   }
 
@@ -291,7 +315,7 @@ export function App() {
       }
     } catch (cause) {
       if (request === selectionRequest.current) {
-        setError(cause instanceof Error ? cause.message : 'Could not open run')
+        setError(errorMessage(cause, 'Could not open run'))
       }
     }
   }, [closeHistory, deleting, showGeneration])
@@ -330,11 +354,10 @@ export function App() {
     try {
       await window.inkdrift.setBaseline(current.id)
       setBaselineResult({ key: comparisonKey, record: current })
+      setBaselineRevision(revision => revision + 1)
       setNotice('Baseline updated for this model and prompt.')
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : 'Could not set baseline',
-      )
+      setError(errorMessage(cause, 'Could not set baseline'))
     }
   }, [comparisonKey, current, deleting, pendingGeneration])
 
@@ -375,7 +398,7 @@ export function App() {
       setPendingDelete(null)
       setNotice('Run deleted from local history.')
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not delete run')
+      setError(errorMessage(cause, 'Could not delete run'))
     } finally {
       setDeleting(false)
     }
@@ -389,7 +412,7 @@ export function App() {
     deleting,
     visibleRuns,
     closeHistory,
-    generate,
+    generate: primaryAction,
     setAsBaseline,
     selectRun,
   })
@@ -404,9 +427,14 @@ export function App() {
         Skip to comparison
       </a>
       <AppHeader
-        activeRunCount={Object.keys(activeGenerations).length}
+        mode={mode}
+        activeRunCount={
+          Object.keys(activeGenerations).length + (episodeBusy ? 1 : 0)
+        }
         cancelableGeneration={cancelableGeneration}
         canGenerate={Boolean(activeProfile && prompt.trim()) && !episodeBusy}
+        canRunEpisode={canRunEpisode}
+        episodeBusy={episodeBusy}
         deleting={deleting}
         historyOpen={historyOpen}
         inert={compactHistory && historyOpen}
@@ -414,9 +442,11 @@ export function App() {
         onOpenHistory={() => setHistoryOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         onGenerate={() => { void generate() }}
+        onRunEpisode={() => { void startEpisode() }}
         onCancel={profileId => {
           void window.inkdrift.cancelGeneration(profileId)
         }}
+        onCancelEpisode={cancelEpisode}
       />
       <div className="app-body">
         {compactHistory && historyOpen && (
@@ -451,6 +481,7 @@ export function App() {
           onCloseHistory={closeHistory}
         />
         <Workspace
+          mode={mode}
           prompt={prompt}
           deleting={deleting}
           error={error}
@@ -463,7 +494,6 @@ export function App() {
           pendingDelete={pendingDelete}
           inert={compactHistory && historyOpen}
           profiles={profiles}
-          runs={runs}
           episodes={episodes}
           episodeBusy={episodeBusy}
           rounds={rounds}
@@ -471,13 +501,14 @@ export function App() {
           episodeProgress={episodeProgress}
           judgeProfileId={judgeProfileId}
           scores={scores}
-          judging={judging}
-          compareIds={compareIds}
+          judgingIds={judgingIds}
+          compareProfileIds={compareProfileIds}
           compareRecords={compareRecords}
           compareScores={compareScores}
           syncPlayback={syncPlayback}
           leftCommand={leftCommand}
           rightCommand={rightCommand}
+          onModeChange={setMode}
           onPromptChange={setPrompt}
           onPersistPrompt={() => {
             if (prompt.trim()) {
@@ -495,12 +526,13 @@ export function App() {
           onRoundsChange={setRounds}
           onAnimateChange={setEpisodeAnimate}
           onRunEpisode={() => {
-            void runEpisode(activeProfile, prompt, isDeleting)
+            void startEpisode()
           }}
           onCancelEpisode={cancelEpisode}
           onJudgeProfileChange={chooseJudgeProfile}
           onScore={() => { void scoreCurrent() }}
-          onCompareSelect={selectCompareRun}
+          onScoreAll={() => { void scoreAll() }}
+          onCompareSelect={selectCompareProfile}
           onSyncChange={setSyncPlayback}
           onPlaybackCommand={issuePlayback}
           onSelectEpisodeRound={runId => { void selectRun(runId) }}

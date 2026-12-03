@@ -103,7 +103,7 @@ export type JudgeScore = {
   judgeModelId: string
   selfJudge: boolean
   status: 'succeeded' | 'failed'
-  dimensions: JudgeDimensions | null
+  dimensions?: JudgeDimensions | null
   overall: number | null
   critique: string | null
   rawResponse: string
