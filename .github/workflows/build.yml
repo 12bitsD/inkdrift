@@ -2,8 +2,14 @@ name: build
 
 on:
   workflow_dispatch:
+    inputs:
+      package:
+        description: Build desktop packages for all platforms
+        type: boolean
+        default: true
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
 
 concurrency:
@@ -95,6 +101,8 @@ jobs:
         run: bits style check --diff --commit ${{ github.event.pull_request.base.sha || github.event.before || github.sha }} --format compact
 
   desktop:
+    # PRs run `check` only; packaging runs on main/tags pushes and manual runs.
+    if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.package)
     strategy:
       fail-fast: false
       matrix:
