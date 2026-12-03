@@ -37,7 +37,6 @@ jobs:
         with:
           workspaces: src-tauri
           shared-key: check-dev
-          cache-all-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install dependencies
         run: |
@@ -104,7 +103,8 @@ jobs:
         shell: bash
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '2'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
     steps:
       - uses: actions/checkout@v4
@@ -122,12 +122,12 @@ jobs:
           python-version: '3.11'
           cache: pip
           cache-dependency-path: worker/pyproject.toml
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Check preinstalled Rust toolchain
+        run: rustc -vV && cargo -V
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
           shared-key: package-release-${{ matrix.os }}
-          cache-all-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
