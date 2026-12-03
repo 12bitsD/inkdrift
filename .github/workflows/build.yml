@@ -6,27 +6,13 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  desktop:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-15-intel
-            artifact: macos-x64
-            bundles: app
-          - os: macos-15
-            artifact: macos-arm64
-            bundles: app
-          - os: windows-latest
-            artifact: windows-x64
-            bundles: nsis
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-    env:
-      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+  check:
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,16 +28,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          cache: pip
+          cache-dependency-path: worker/pyproject.toml
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: check-dev
+          cache-all-crates: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install dependencies
         run: |
           pnpm install --frozen-lockfile
           python -m venv .venv
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            .venv/Scripts/python -m pip install -e 'worker[dev,build]'
-          else
-            .venv/bin/python -m pip install -e 'worker[dev,build]'
-          fi
+          .venv/bin/python -m pip install -e 'worker[dev,build]'
       - name: Check TypeScript and UI
         run: |
           pnpm lint
@@ -60,18 +51,100 @@ jobs:
           pnpm build:renderer
       - name: Check Python worker
         run: |
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            PY=.venv/Scripts/python
-          else
-            PY=.venv/bin/python
-          fi
+          PY=.venv/bin/python
           $PY -m pytest worker/tests -q
           $PY -m mypy worker/src
           $PY -m ruff check worker
           $PY -m ruff format --check worker
+      - name: Restore cached worker
+        id: worker-cache
+        uses: actions/cache@v4
+        with:
+          path: worker/dist
+          key: worker-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worker/pyproject.toml', 'worker/src/**', 'scripts/build-worker.mjs') }}
       # Tauri's build script validates bundled resources even for cargo test.
       - name: Build worker
+        if: steps.worker-cache.outputs.cache-hit != 'true'
         run: pnpm build:worker
+      - name: Check Rust
+        run: |
+          cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path src-tauri/Cargo.toml
+      - name: Restore cached Bits binary
+        id: bits-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/bits
+          key: bits-v0.7.1-${{ runner.os }}-${{ runner.arch }}
+      - name: Install Bits style gate
+        if: steps.bits-cache.outputs.cache-hit != 'true'
+        run: cargo install --git https://github.com/12bitsD/bits-style --tag v0.7.1 --locked bits-style
+      - name: Bits style gate
+        run: bits style check --diff --commit ${{ github.event.pull_request.base.sha || github.event.before }} --format compact
+
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            artifact: macos-arm64
+            bundles: app
+          - os: macos-15-intel
+            artifact: macos-x64
+            bundles: app
+          - os: windows-latest
+            artifact: windows-x64
+            bundles: nsis
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.5.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: worker/pyproject.toml
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: package-release-${{ matrix.os }}
+          cache-all-crates: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Restore cached worker
+        id: worker-cache
+        uses: actions/cache@v4
+        with:
+          path: worker/dist
+          key: worker-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worker/pyproject.toml', 'worker/src/**', 'scripts/build-worker.mjs') }}
+      - name: Build worker
+        if: steps.worker-cache.outputs.cache-hit != 'true'
+        run: |
+          python -m venv .venv
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            .venv/Scripts/python -m pip install -e 'worker[build]'
+          else
+            .venv/bin/python -m pip install -e 'worker[build]'
+          fi
+          pnpm build:worker
       - name: Smoke worker
         run: |
           if [[ "$RUNNER_OS" == "Windows" ]]; then
@@ -86,20 +159,6 @@ jobs:
           assert json.loads(result.stdout)['code'] == 'invalid-input', result.stdout
           print('Packaged Nextloop worker starts and validates stdio input.')
           PY
-      - name: Check Rust
-        run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-        # clippy needs the webkit stack only on Linux; mac/win runners have it.
-      - name: Clippy and Rust tests
-        run: |
-          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-          cargo test --manifest-path src-tauri/Cargo.toml
-      # bits is a public repo; pin the exact release for reproducibility.
-      # cargo puts the binary in ~/.cargo/bin, which is on PATH for bash on
-      # every runner including windows-latest.
-      - name: Bits style gate
-        run: |
-          cargo install --git https://github.com/12bitsD/bits-style --tag v0.7.1 --locked bits-style
-          bits style check --diff --commit ${{ github.event.pull_request.base.sha || github.event.before }} --format compact
       - name: Build Tauri bundle
         run: pnpm exec tauri build --bundles ${{ matrix.bundles }}
       - name: Ad-hoc sign macOS app
