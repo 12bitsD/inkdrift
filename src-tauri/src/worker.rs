@@ -574,7 +574,6 @@ mod tests {
             assert!(!object.contains_key(key), "{key} must be omitted");
         }
     }
-    #[cfg(unix)]
     fn flood_profile() -> ModelProfile {
         ModelProfile {
             id: Uuid::new_v4(),
