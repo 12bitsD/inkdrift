@@ -28,7 +28,7 @@ jobs:
           # The Bits diff gate checks against the push's parent commit.
           fetch-depth: 0
       - name: Restore cached apt archives
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: /var/cache/apt/archives
           key: apt-webkit-v1-${{ runner.os }}-${{ runner.arch }}
@@ -59,7 +59,7 @@ jobs:
           save-if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
       - name: Restore cached Python venv
         id: venv-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .venv
           key: check-venv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worker/pyproject.toml') }}
@@ -85,7 +85,7 @@ jobs:
           $PY -m ruff format --check worker
       - name: Restore cached worker
         id: worker-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: worker/dist
           key: worker-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worker/pyproject.toml', 'worker/src/inkdrift_worker/**/*.py', 'worker/src/inkdrift_worker_cli.py', 'scripts/build-worker.mjs') }}
@@ -100,7 +100,7 @@ jobs:
           cargo test --manifest-path src-tauri/Cargo.toml
       - name: Restore cached Bits binary
         id: bits-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/bits
           key: bits-v0.7.1-${{ runner.os }}-${{ runner.arch }}
@@ -157,7 +157,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Restore cached worker
         id: worker-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: worker/dist
           key: worker-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worker/pyproject.toml', 'worker/src/inkdrift_worker/**/*.py', 'worker/src/inkdrift_worker_cli.py', 'scripts/build-worker.mjs') }}
